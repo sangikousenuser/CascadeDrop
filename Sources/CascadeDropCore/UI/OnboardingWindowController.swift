@@ -1,0 +1,517 @@
+import AppKit
+import QuartzCore
+
+/// Resolves the `.app` bundle or Mach-O executable URL to drag into
+/// macOS System Settings > Privacy & Security > Accessibility.
+public enum AccessibilityTargetResolver {
+    public static func targetURL(
+        bundleURL: URL = Bundle.main.bundleURL,
+        executableURL: URL? = Bundle.main.executableURL,
+        commandLineArg0: String? = CommandLine.arguments.first
+    ) -> URL {
+        if bundleURL.pathExtension.lowercased() == "app" {
+            return bundleURL.standardizedFileURL
+        }
+        if let executableURL {
+            return executableURL.resolvingSymlinksInPath().standardizedFileURL
+        }
+        if let arg0 = commandLineArg0 {
+            return URL(fileURLWithPath: arg0).resolvingSymlinksInPath().standardizedFileURL
+        }
+        return bundleURL.standardizedFileURL
+    }
+}
+
+/// Renders a crisp rounded-square CascadeDrop icon (used both in the pill and as the drag image).
+@MainActor
+private func renderCascadeDropAppIcon(size: CGFloat = 44) -> NSImage {
+    let image = NSImage(size: NSSize(width: size, height: size))
+    image.lockFocus()
+
+    let rect = NSRect(x: 0, y: 0, width: size, height: size)
+    let cornerRadius = size * 0.24
+    let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
+
+    let gradient = NSGradient(
+        starting: NSColor(red: 0.16, green: 0.56, blue: 1.0, alpha: 1.0),
+        ending: NSColor(red: 0.04, green: 0.38, blue: 0.92, alpha: 1.0)
+    )
+    gradient?.draw(in: path, angle: -90)
+
+    let symConfig = NSImage.SymbolConfiguration(pointSize: size * 0.46, weight: .semibold)
+    if let sym = NSImage(systemSymbolName: "square.stack.3d.down.right", accessibilityDescription: "CascadeDrop")?
+        .withSymbolConfiguration(symConfig) {
+        let tinted = NSImage(size: sym.size)
+        tinted.lockFocus()
+        NSColor.white.set()
+        let symRect = NSRect(origin: .zero, size: sym.size)
+        sym.draw(in: symRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        symRect.fill(using: .sourceAtop)
+        tinted.unlockFocus()
+
+        let drawRect = NSRect(
+            x: (size - sym.size.width) * 0.5,
+            y: (size - sym.size.height) * 0.5,
+            width: sym.size.width,
+            height: sym.size.height
+        )
+        tinted.draw(in: drawRect)
+    }
+
+    image.unlockFocus()
+    return image
+}
+
+/// Curly upward-pointing blue arrow matching the minimal macOS permission prompt style.
+@MainActor
+private final class CurlyArrowView: NSView {
+    private let shaftLayer = CAShapeLayer()
+    private let headLayer = CAShapeLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        setupLayers()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupLayers() {
+        let strokeColor = NSColor(red: 0.08, green: 0.52, blue: 1.0, alpha: 1.0).cgColor
+
+        for shape in [shaftLayer, headLayer] {
+            shape.fillColor = NSColor.clear.cgColor
+            shape.strokeColor = strokeColor
+            shape.lineWidth = 2.6
+            shape.lineCap = .round
+            shape.lineJoin = .round
+            layer?.addSublayer(shape)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        // AppKit non-flipped coordinates (origin at bottom-left)
+        let w = bounds.width
+        let h = bounds.height
+        let cx = w * 0.5
+
+        // Graceful upward loop-de-loop curve from bottom toward top
+        let shaft = CGMutablePath()
+        shaft.move(to: CGPoint(x: cx - 2, y: 2))
+        shaft.addCurve(
+            to: CGPoint(x: cx + 10, y: h * 0.44),
+            control1: CGPoint(x: cx - 10, y: h * 0.28),
+            control2: CGPoint(x: cx + 12, y: h * 0.24)
+        )
+        shaft.addCurve(
+            to: CGPoint(x: cx - 6, y: h * 0.48),
+            control1: CGPoint(x: cx + 8, y: h * 0.62),
+            control2: CGPoint(x: cx - 10, y: h * 0.60)
+        )
+        shaft.addCurve(
+            to: CGPoint(x: cx - 1, y: h - 6),
+            control1: CGPoint(x: cx - 4, y: h * 0.34),
+            control2: CGPoint(x: cx + 2, y: h * 0.72)
+        )
+        shaftLayer.path = shaft
+
+        // Crisp open chevron arrowhead at top
+        let tip = CGPoint(x: cx - 1, y: h - 4)
+        let head = CGMutablePath()
+        head.move(to: CGPoint(x: tip.x - 7, y: tip.y - 8))
+        head.addLine(to: tip)
+        head.addLine(to: CGPoint(x: tip.x + 7, y: tip.y - 7))
+        headLayer.path = head
+    }
+}
+
+/// Interactive translucent pill that initiates a native file drag (`NSDraggingSource`)
+/// when dragged from the app icon or pill body.
+@MainActor
+private final class DragPermissionPillView: NSView, NSDraggingSource {
+    let targetURL: URL
+    var onCloseClicked: (() -> Void)?
+
+    private let visualEffect = NSVisualEffectView()
+    private let tintLayer = CALayer()
+    private let borderLayer = CALayer()
+    private let iconView = NSImageView()
+    private let label = NSTextField(labelWithString: "Drag this icon into the list above")
+    private let closeButton = NSButton()
+    private let appIconImage: NSImage
+
+    private var mouseDownPoint: CGPoint?
+    private var didStartDrag = false
+
+    init(targetURL: URL) {
+        self.targetURL = targetURL
+        self.appIconImage = renderCascadeDropAppIcon(size: 44)
+        super.init(frame: .zero)
+        setupView()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupView() {
+        wantsLayer = true
+        layer?.cornerRadius = 22
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.28
+        layer?.shadowRadius = 16
+        layer?.shadowOffset = CGSize(width: 0, height: -6)
+
+        visualEffect.material = .hudWindow
+        visualEffect.blendingMode = .behindWindow
+        visualEffect.state = .active
+        visualEffect.appearance = NSAppearance(named: .darkAqua)
+        visualEffect.wantsLayer = true
+        visualEffect.layer?.cornerRadius = 22
+        visualEffect.layer?.cornerCurve = .continuous
+        visualEffect.layer?.masksToBounds = true
+        addSubview(visualEffect)
+
+        tintLayer.backgroundColor = NSColor(white: 0.26, alpha: 0.56).cgColor
+        tintLayer.cornerRadius = 22
+        tintLayer.cornerCurve = .continuous
+        visualEffect.layer?.addSublayer(tintLayer)
+
+        borderLayer.borderWidth = 0.75
+        borderLayer.borderColor = NSColor(white: 1.0, alpha: 0.22).cgColor
+        borderLayer.cornerRadius = 22
+        borderLayer.cornerCurve = .continuous
+        visualEffect.layer?.addSublayer(borderLayer)
+
+        iconView.image = appIconImage
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.wantsLayer = true
+        iconView.layer?.shadowColor = NSColor.black.cgColor
+        iconView.layer?.shadowOpacity = 0.25
+        iconView.layer?.shadowRadius = 4
+        iconView.layer?.shadowOffset = CGSize(width: 0, height: -1)
+        addSubview(iconView)
+
+        label.font = NSFont.systemFont(ofSize: 13.5, weight: .medium)
+        label.textColor = NSColor(white: 1.0, alpha: 0.94)
+        label.lineBreakMode = .byTruncatingTail
+        label.isEditable = false
+        label.isBezeled = false
+        label.drawsBackground = false
+        addSubview(label)
+
+        let closeCfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        let closeImg = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
+            .withSymbolConfiguration(closeCfg)
+        closeImg?.isTemplate = true
+        closeButton.image = closeImg
+        closeButton.isBordered = false
+        closeButton.contentTintColor = NSColor(white: 1.0, alpha: 0.45)
+        closeButton.target = self
+        closeButton.action = #selector(handleClose)
+        addSubview(closeButton)
+    }
+
+    override func layout() {
+        super.layout()
+        visualEffect.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tintLayer.frame = visualEffect.bounds
+        borderLayer.frame = visualEffect.bounds
+        CATransaction.commit()
+
+        let h = bounds.height
+        let w = bounds.width
+
+        iconView.frame = NSRect(x: 10, y: floor((h - 44) * 0.5), width: 44, height: 44)
+        closeButton.frame = NSRect(x: w - 26, y: h - 24, width: 16, height: 16)
+
+        let labelX: CGFloat = 66
+        let labelW = max(0, (w - 30) - labelX)
+        label.frame = NSRect(x: labelX, y: floor((h - 18) * 0.5), width: labelW, height: 18)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        if closeButton.frame.contains(local) {
+            return
+        }
+        mouseDownPoint = local
+        didStartDrag = false
+        NSCursor.closedHand.push()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !didStartDrag else { return }
+        let current = convert(event.locationInWindow, from: nil)
+        if let start = mouseDownPoint, hypot(current.x - start.x, current.y - start.y) < 2 {
+            return
+        }
+
+        didStartDrag = true
+        NSCursor.pop()
+
+        let item = NSDraggingItem(pasteboardWriter: targetURL as NSURL)
+        let dragSize = NSSize(width: 48, height: 48)
+        let dragImg = renderCascadeDropAppIcon(size: 48)
+        let dragFrame = NSRect(
+            x: current.x - dragSize.width * 0.5,
+            y: current.y - dragSize.height * 0.5,
+            width: dragSize.width,
+            height: dragSize.height
+        )
+        item.setDraggingFrame(dragFrame, contents: dragImg)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if !didStartDrag {
+            NSCursor.pop()
+        }
+        mouseDownPoint = nil
+        didStartDrag = false
+    }
+
+    func draggingSession(
+        _ session: NSDraggingSession,
+        sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        return .copy
+    }
+
+    func showGrantedState() {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .semibold)
+        let img = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Granted")?
+            .withSymbolConfiguration(cfg)
+        img?.isTemplate = true
+        iconView.image = img
+        iconView.contentTintColor = NSColor.systemGreen
+        label.stringValue = "Accessibility permission granted!"
+        closeButton.isHidden = true
+    }
+
+    @objc private func handleClose() {
+        onCloseClicked?()
+    }
+}
+
+/// Minimal floating drag-to-grant Accessibility prompt modeled after a clean floating pill
+/// + upward curly arrow anchored over the bottom of macOS System Settings.
+/// Timers run ONLY while this panel is on screen (0.0% idle CPU once dismissed).
+@MainActor
+public final class OnboardingWindowController: NSWindowController {
+    public var onPermissionGranted: (() -> Void)?
+    public var onClose: (() -> Void)?
+    #if DEBUG
+    public var onOpenSandbox: (() -> Void)?
+    #endif
+
+    private let targetURL: URL
+    private let rootView = NSView()
+    private let arrowView = CurlyArrowView()
+    private let pillView: DragPermissionPillView
+
+    private var permissionCheckTimer: Timer?
+    private var localKeyMonitor: Any?
+    private var isGranted = false
+
+    private static let panelWidth: CGFloat = 340
+    private static let pillHeight: CGFloat = 64
+    private static let arrowHeight: CGFloat = 54
+    private static let totalHeight: CGFloat = 140
+
+    public init(targetURL: URL = AccessibilityTargetResolver.targetURL()) {
+        self.targetURL = targetURL
+        self.pillView = DragPermissionPillView(targetURL: targetURL)
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.totalHeight),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.level = .floating
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.isReleasedWhenClosed = false
+
+        super.init(window: panel)
+        setupUI(in: panel)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupUI(in panel: NSPanel) {
+        rootView.frame = NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.totalHeight)
+        rootView.wantsLayer = true
+        panel.contentView = rootView
+
+        pillView.frame = NSRect(x: 12, y: 12, width: Self.panelWidth - 24, height: Self.pillHeight)
+        pillView.onCloseClicked = { [weak self] in
+            self?.closeOnboarding()
+        }
+        rootView.addSubview(pillView)
+
+        // Position curly arrow rising right above the app icon on the left side of the pill
+        arrowView.frame = NSRect(x: 24, y: 12 + Self.pillHeight - 2, width: 44, height: Self.arrowHeight)
+        rootView.addSubview(arrowView)
+    }
+
+    public func showOnboarding() {
+        openAccessibilitySettings()
+        positionNearSystemSettingsOrCenter()
+
+        window?.alphaValue = 0
+        window?.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window?.animator().alphaValue = 1.0
+        }
+
+        // Re-align once System Settings finishes opening
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+            self?.positionNearSystemSettingsOrCenter()
+        }
+
+        startPermissionWatcher()
+        installEscapeKeyMonitor()
+    }
+
+    public func closeOnboarding() {
+        stopPermissionWatcher()
+        removeEscapeKeyMonitor()
+        window?.orderOut(nil)
+        onClose?()
+    }
+
+    // MARK: - Positioning over System Settings
+
+    private func openAccessibilitySettings() {
+        FinderAXInspector.checkAccessibilityTrusted(prompt: false)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func positionNearSystemSettingsOrCenter() {
+        guard let window else { return }
+        if let settingsRect = findSystemSettingsWindowCocoaRect() {
+            // Place floating pill near the bottom-center of the System Settings right pane
+            let x = floor(settingsRect.minX + settingsRect.width * 0.62 - Self.panelWidth * 0.5)
+            let y = floor(settingsRect.minY + 14)
+            let clamped = clampToMainScreen(origin: CGPoint(x: x, y: y))
+            window.setFrameOrigin(clamped)
+            return
+        }
+
+        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let x = floor(visible.midX - Self.panelWidth * 0.5)
+        let y = floor(visible.minY + visible.height * 0.16)
+        window.setFrameOrigin(CGPoint(x: x, y: y))
+    }
+
+    private func findSystemSettingsWindowCocoaRect() -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return nil
+        }
+
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 0
+        let settingsNames: Set<String> = ["System Settings", "System Preferences", "システム設定", "システム環境設定"]
+
+        for info in list {
+            guard let owner = info[kCGWindowOwnerName as String] as? String,
+                  settingsNames.contains(owner),
+                  let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let cgRect = CGRect(dictionaryRepresentation: boundsDict),
+                  cgRect.width >= 400, cgRect.height >= 300 else {
+                continue
+            }
+            let cocoaY = primaryMaxY - (cgRect.origin.y + cgRect.height)
+            return CGRect(x: cgRect.origin.x, y: cocoaY, width: cgRect.width, height: cgRect.height)
+        }
+        return nil
+    }
+
+    private func clampToMainScreen(origin: CGPoint) -> CGPoint {
+        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let x = min(max(origin.x, visible.minX + 12), visible.maxX - Self.panelWidth - 12)
+        let y = min(max(origin.y, visible.minY + 12), visible.maxY - Self.totalHeight - 12)
+        return CGPoint(x: x, y: y)
+    }
+
+    // MARK: - Watcher & Escape Monitor (Active ONLY While Visible)
+
+    private func startPermissionWatcher() {
+        guard permissionCheckTimer == nil else { return }
+        permissionCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkPermission()
+            }
+        }
+    }
+
+    private func stopPermissionWatcher() {
+        permissionCheckTimer?.invalidate()
+        permissionCheckTimer = nil
+    }
+
+    private func checkPermission() {
+        guard !isGranted, FinderAXInspector.isAccessibilityTrusted else { return }
+        isGranted = true
+        stopPermissionWatcher()
+        arrowView.isHidden = true
+        pillView.showGrantedState()
+        onPermissionGranted?()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
+            guard let self, let win = self.window else { return }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.22
+                win.animator().alphaValue = 0
+            }, completionHandler: {
+                Task { @MainActor in
+                    self.closeOnboarding()
+                }
+            })
+        }
+    }
+
+    private func installEscapeKeyMonitor() {
+        removeEscapeKeyMonitor()
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            if event.keyCode == 53 {
+                self?.closeOnboarding()
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeEscapeKeyMonitor() {
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            self.localKeyMonitor = nil
+        }
+    }
+}
