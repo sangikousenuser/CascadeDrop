@@ -144,6 +144,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
     private let closeButton = NSButton()
     private let appIconImage: NSImage
 
+    private var mouseDownEvent: NSEvent?
     private var mouseDownPoint: CGPoint?
     private var didStartDrag = false
 
@@ -263,6 +264,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         if closeButton.frame.contains(local) {
             return
         }
+        mouseDownEvent = event
         mouseDownPoint = local
         didStartDrag = false
         NSCursor.closedHand.push()
@@ -290,7 +292,8 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         )
         item.setDraggingFrame(dragFrame, contents: dragImg)
 
-        let session = beginDraggingSession(with: [item], event: event, source: self)
+        let dragTriggerEvent = mouseDownEvent ?? event
+        let session = beginDraggingSession(with: [item], event: dragTriggerEvent, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
     }
 
@@ -298,6 +301,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         if !didStartDrag {
             NSCursor.pop()
         }
+        mouseDownEvent = nil
         mouseDownPoint = nil
         didStartDrag = false
     }
@@ -314,6 +318,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         endedAt screenPoint: NSPoint,
         operation: NSDragOperation
     ) {
+        mouseDownEvent = nil
         mouseDownPoint = nil
         didStartDrag = false
         onDragEnded?()
@@ -333,6 +338,11 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
     @objc private func handleClose() {
         onCloseClicked?()
     }
+}
+
+@MainActor
+private final class OnboardingPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
 }
 
 @MainActor
@@ -376,7 +386,7 @@ public final class OnboardingWindowController: NSWindowController {
         self.targetURL = targetURL
         self.pillView = DragPermissionPillView(targetURL: targetURL)
 
-        let panel = NSPanel(
+        let panel = OnboardingPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.totalHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,

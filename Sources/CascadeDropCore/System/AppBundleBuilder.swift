@@ -29,6 +29,13 @@ public enum AppBundleBuilder {
 
         try Data(infoPlistXML.utf8).write(to: destPlistURL, options: .atomic)
 
+        // Ad-hoc local bundle seal (no certificate required) so macOS System Settings accepts drag-and-drop.
+        let signProcess = Process()
+        signProcess.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signProcess.arguments = ["--force", "--deep", "--sign", "-", "--identifier", bundleIdentifier, appURL.path]
+        try? signProcess.run()
+        signProcess.waitUntilExit()
+
         launchAppBundleAndTerminate(appURL)
         return appURL
     }

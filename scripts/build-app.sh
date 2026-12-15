@@ -29,6 +29,11 @@ cp "$BIN_PATH" "$APP_PATH/Contents/MacOS/CascadeDrop"
 chmod +x "$APP_PATH/Contents/MacOS/CascadeDrop"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 
+# Ad-hoc local bundle seal (no Apple Developer certificate required).
+# Without this, Apple Silicon's linker-signed binary fails bundle validation
+# and macOS System Settings rejects drag-and-drop into Accessibility.
+codesign --force --deep --sign - --identifier com.cascadedrop.app "$APP_PATH"
+
 echo "Built: $APP_PATH"
 if [[ "$SHOULD_RUN" == true ]]; then
     echo "Launching $APP_PATH..."
