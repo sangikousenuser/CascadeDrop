@@ -18,6 +18,31 @@ public final class FinderAXInspector {
         AXIsProcessTrusted()
     }
 
+    /// Checks Full Disk Access silently without probing user folders (Desktop/Documents/Downloads),
+    /// so no folder-specific TCC prompt is ever triggered.
+    public static var hasFullDiskAccess: Bool {
+        let probePaths = [
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db",
+            NSHomeDirectory() + "/Library/Safari/Bookmarks.plist"
+        ]
+        for path in probePaths {
+            let fd = Darwin.open(path, O_RDONLY)
+            if fd >= 0 {
+                Darwin.close(fd)
+                return true
+            }
+            if errno == EPERM || errno == EACCES {
+                return false
+            }
+        }
+        return false
+    }
+
+    public static var hasAllRecommendedPermissions: Bool {
+        isAccessibilityTrusted && hasFullDiskAccess
+    }
+
     @discardableResult
     public static func checkAccessibilityTrusted(prompt: Bool) -> Bool {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String

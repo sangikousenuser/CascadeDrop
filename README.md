@@ -46,9 +46,16 @@ swift run CascadeDrop
 swift test
 ```
 
-## Accessibility Permission
+## Permissions (Accessibility & Full Disk Access)
 
-On first launch without Accessibility permission, CascadeDrop opens **System Settings > Privacy & Security > Accessibility** and displays a minimal floating pill at the bottom of the Settings window. Drag the app icon from the pill into the list and enable the toggle.
+On first launch, CascadeDrop guides you through two minimal floating drag-to-grant steps:
+
+1. **Accessibility** (`Privacy & Security > Accessibility`): Detects folders under the cursor on the Desktop and in Finder.
+2. **Full Disk Access** (`Privacy & Security > Full Disk Access`): Allows seamless browsing and moving across Desktop, Documents, Downloads, and iCloud Drive without mid-drag folder prompts.
+
+Simply drag the icon from the floating pill into the System Settings list and toggle it on.
+
+> **Tip**: Install the `.app` outside `Desktop` / `Documents` / `Downloads` (e.g. `./scripts/build-app.sh --release --install --run` installs to `/Applications/CascadeDrop.app`) so dragging the app icon into System Settings never triggers a folder-access interruption.
 
 ## Architecture
 

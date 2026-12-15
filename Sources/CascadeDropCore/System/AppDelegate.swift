@@ -5,7 +5,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
     private let toggleItem = NSMenuItem(title: "CascadeDrop を有効にする", action: #selector(toggleMonitoring), keyEquivalent: "")
-    private let accessibilityItem = NSMenuItem(title: "アクセシビリティ権限を確認中...", action: #selector(showOnboardingWindow), keyEquivalent: "")
+    private let accessibilityItem = NSMenuItem(title: "アクセシビリティ権限を確認中...", action: #selector(openAccessibilityOnboarding), keyEquivalent: "")
+    private let fullDiskAccessItem = NSMenuItem(title: "フルディスクアクセスを確認中...", action: #selector(openFullDiskAccessOnboarding), keyEquivalent: "")
 
     private lazy var coordinator = CascadeCoordinator()
     private lazy var dragMonitor = DragMonitor(coordinator: coordinator)
@@ -25,10 +26,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         NSApp.setActivationPolicy(.accessory)
 
         setupStatusBar()
-        if FinderAXInspector.isAccessibilityTrusted {
+        if FinderAXInspector.hasAllRecommendedPermissions {
             dragMonitor.start()
         } else {
-            showOnboardingWindow()
+            showOnboardingWindow(startingAt: nil)
         }
         updateMenuItems()
     }
@@ -60,6 +61,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         accessibilityItem.target = self
         menu.addItem(accessibilityItem)
 
+        fullDiskAccessItem.target = self
+        menu.addItem(fullDiskAccessItem)
+
         #if DEBUG
         menu.addItem(.separator())
         let sandboxItem = NSMenuItem(
@@ -86,20 +90,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private func updateMenuItems() {
         toggleItem.state = isMonitoringDesired ? .on : .off
 
-        let trusted = FinderAXInspector.isAccessibilityTrusted
-        if trusted {
+        if FinderAXInspector.isAccessibilityTrusted {
             accessibilityItem.title = "アクセシビリティ権限: 許可済み"
             accessibilityItem.isEnabled = false
         } else {
-            accessibilityItem.title = "アクセシビリティ権限: 未許可（初期設定を開く）"
+            accessibilityItem.title = "アクセシビリティ権限: 未許可（設定を開く）"
             accessibilityItem.isEnabled = true
+        }
+
+        if FinderAXInspector.hasFullDiskAccess {
+            fullDiskAccessItem.title = "フルディスクアクセス: 許可済み"
+            fullDiskAccessItem.isEnabled = false
+        } else {
+            fullDiskAccessItem.title = "フルディスクアクセス: 未許可（設定を開く）"
+            fullDiskAccessItem.isEnabled = true
         }
     }
 
-    // MARK: - Onboarding / Accessibility Setup
+    // MARK: - Onboarding / Permissions Setup
 
-    @objc private func showOnboardingWindow() {
-        // Pause drag monitor while onboarding is open so dragging the app card
+    @objc private func openAccessibilityOnboarding() {
+        showOnboardingWindow(startingAt: .accessibility)
+    }
+
+    @objc private func openFullDiskAccessOnboarding() {
+        showOnboardingWindow(startingAt: .fullDiskAccess)
+    }
+
+    private func showOnboardingWindow(startingAt step: OnboardingPermissionStep?) {
+        // Pause drag monitor while onboarding is open so dragging the app icon
         // into System Settings never triggers a cascade drag session.
         dragMonitor.stop()
 
@@ -124,7 +143,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             onboardingController = controller
         }
 
-        onboardingController?.showOnboarding()
+        onboardingController?.showOnboarding(startingAt: step)
     }
 
     // MARK: - Actions

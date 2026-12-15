@@ -227,4 +227,11 @@ final class CascadeDropTests: XCTestCase {
         )
         XCTAssertEqual(resolved, execURL.resolvingSymlinksInPath().standardizedFileURL)
     }
+
+    func testOnboardingPermissionStepsOpenExpectedSystemSettingsPanes() {
+        XCTAssertTrue(OnboardingPermissionStep.accessibility.settingsURLString.hasSuffix("Privacy_Accessibility"))
+        XCTAssertTrue(OnboardingPermissionStep.fullDiskAccess.settingsURLString.hasSuffix("Privacy_AllFiles"))
+        XCTAssertTrue(OnboardingPermissionStep.accessibility.promptText(showStepNumbers: true).hasPrefix("1/2"))
+        XCTAssertTrue(OnboardingPermissionStep.fullDiskAccess.promptText(showStepNumbers: true).hasPrefix("2/2"))
+    }
 }

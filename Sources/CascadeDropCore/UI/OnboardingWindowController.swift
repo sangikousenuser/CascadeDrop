@@ -128,6 +128,33 @@ private final class CurlyArrowView: NSView {
     }
 }
 
+public enum OnboardingPermissionStep: Equatable, Sendable {
+    case accessibility
+    case fullDiskAccess
+
+    public var settingsURLString: String {
+        switch self {
+        case .accessibility:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        case .fullDiskAccess:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+        }
+    }
+
+    public func promptText(showStepNumbers: Bool) -> String {
+        switch self {
+        case .accessibility:
+            return showStepNumbers
+                ? "1/2  Drag this icon into the list above"
+                : "Drag this icon into the list above"
+        case .fullDiskAccess:
+            return showStepNumbers
+                ? "2/2  Drag this icon into Full Disk Access"
+                : "Drag this icon into Full Disk Access"
+        }
+    }
+}
+
 /// Interactive translucent pill that initiates a native file drag (`NSDraggingSource`)
 /// when dragged from the app icon or pill body.
 @MainActor
@@ -324,14 +351,21 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         onDragEnded?()
     }
 
-    func showGrantedState() {
+    func configureForStep(_ step: OnboardingPermissionStep, showStepNumbers: Bool) {
+        iconView.image = appIconImage
+        iconView.contentTintColor = nil
+        label.stringValue = step.promptText(showStepNumbers: showStepNumbers)
+        closeButton.isHidden = false
+    }
+
+    func showGrantedState(message: String) {
         let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .semibold)
         let img = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Granted")?
             .withSymbolConfiguration(cfg)
         img?.isTemplate = true
         iconView.image = img
         iconView.contentTintColor = NSColor.systemGreen
-        label.stringValue = "Accessibility permission granted!"
+        label.stringValue = message
         closeButton.isHidden = true
     }
 
@@ -375,9 +409,11 @@ public final class OnboardingWindowController: NSWindowController {
 
     private var permissionCheckTimer: Timer?
     private var localKeyMonitor: Any?
-    private var isGranted = false
+    private var currentStep: OnboardingPermissionStep = .accessibility
+    private var isTwoStepFlow = false
+    private var isTransitioningStep = false
 
-    private static let panelWidth: CGFloat = 340
+    private static let panelWidth: CGFloat = 372
     private static let pillHeight: CGFloat = 64
     private static let arrowHeight: CGFloat = 54
     private static let totalHeight: CGFloat = 140
@@ -430,8 +466,32 @@ public final class OnboardingWindowController: NSWindowController {
         rootView.addSubview(arrowView)
     }
 
-    public func showOnboarding() {
-        openAccessibilitySettings()
+    public func showOnboarding(startingAt requestedStep: OnboardingPermissionStep? = nil) {
+        let hasAX = FinderAXInspector.isAccessibilityTrusted
+        let hasFDA = FinderAXInspector.hasFullDiskAccess
+
+        let startStep: OnboardingPermissionStep
+        if let requestedStep {
+            startStep = requestedStep
+            isTwoStepFlow = (requestedStep == .accessibility && !hasFDA)
+        } else if !hasAX {
+            startStep = .accessibility
+            isTwoStepFlow = !hasFDA
+        } else if !hasFDA {
+            startStep = .fullDiskAccess
+            isTwoStepFlow = false
+        } else {
+            onPermissionGranted?()
+            closeOnboarding()
+            return
+        }
+
+        isTransitioningStep = false
+        currentStep = startStep
+        arrowView.isHidden = false
+        pillView.configureForStep(startStep, showStepNumbers: isTwoStepFlow)
+
+        openSettings(for: startStep)
         positionNearSystemSettingsOrCenter()
 
         window?.alphaValue = 0
@@ -460,9 +520,11 @@ public final class OnboardingWindowController: NSWindowController {
 
     // MARK: - Positioning over System Settings
 
-    private func openAccessibilitySettings() {
-        FinderAXInspector.checkAccessibilityTrusted(prompt: false)
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+    private func openSettings(for step: OnboardingPermissionStep) {
+        if step == .accessibility {
+            FinderAXInspector.checkAccessibilityTrusted(prompt: false)
+        }
+        if let url = URL(string: step.settingsURLString) {
             NSWorkspace.shared.open(url)
         }
     }
@@ -534,12 +596,45 @@ public final class OnboardingWindowController: NSWindowController {
     }
 
     private func checkPermission() {
-        guard !isGranted, FinderAXInspector.isAccessibilityTrusted else { return }
-        isGranted = true
+        guard !isTransitioningStep else { return }
+
+        switch currentStep {
+        case .accessibility:
+            guard FinderAXInspector.isAccessibilityTrusted else { return }
+            onPermissionGranted?()
+
+            if !FinderAXInspector.hasFullDiskAccess {
+                isTransitioningStep = true
+                arrowView.isHidden = true
+                pillView.showGrantedState(message: "Accessibility granted! Next: Full Disk Access")
+
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) { [weak self] in
+                    guard let self else { return }
+                    self.currentStep = .fullDiskAccess
+                    self.arrowView.isHidden = false
+                    self.pillView.configureForStep(.fullDiskAccess, showStepNumbers: self.isTwoStepFlow)
+                    self.openSettings(for: .fullDiskAccess)
+                    self.isTransitioningStep = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                        self?.positionNearSystemSettingsOrCenter()
+                    }
+                }
+            } else {
+                completeOnboardingWithMessage("All permissions granted!")
+            }
+
+        case .fullDiskAccess:
+            guard FinderAXInspector.hasFullDiskAccess else { return }
+            onPermissionGranted?()
+            completeOnboardingWithMessage("All permissions granted!")
+        }
+    }
+
+    private func completeOnboardingWithMessage(_ message: String) {
+        isTransitioningStep = true
         stopPermissionWatcher()
         arrowView.isHidden = true
-        pillView.showGrantedState()
-        onPermissionGranted?()
+        pillView.showGrantedState(message: message)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
             guard let self, let win = self.window else { return }
