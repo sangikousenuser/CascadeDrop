@@ -134,6 +134,7 @@ private final class CurlyArrowView: NSView {
 private final class DragPermissionPillView: NSView, NSDraggingSource {
     let targetURL: URL
     var onCloseClicked: (() -> Void)?
+    var onDragEnded: (() -> Void)?
 
     private let visualEffect = NSVisualEffectView()
     private let tintLayer = CALayer()
@@ -145,6 +146,21 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
 
     private var mouseDownPoint: CGPoint?
     private var didStartDrag = false
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if !closeButton.isHidden, closeButton.frame.contains(local) {
+            return closeButton
+        }
+        return self
+    }
 
     init(targetURL: URL) {
         self.targetURL = targetURL
@@ -255,14 +271,15 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
     override func mouseDragged(with event: NSEvent) {
         guard !didStartDrag else { return }
         let current = convert(event.locationInWindow, from: nil)
-        if let start = mouseDownPoint, hypot(current.x - start.x, current.y - start.y) < 2 {
+        if let start = mouseDownPoint, hypot(current.x - start.x, current.y - start.y) < 1.5 {
             return
         }
 
         didStartDrag = true
         NSCursor.pop()
 
-        let item = NSDraggingItem(pasteboardWriter: targetURL as NSURL)
+        let fileURL = targetURL.standardizedFileURL
+        let item = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
         let dragSize = NSSize(width: 48, height: 48)
         let dragImg = renderCascadeDropAppIcon(size: 48)
         let dragFrame = NSRect(
@@ -272,7 +289,9 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
             height: dragSize.height
         )
         item.setDraggingFrame(dragFrame, contents: dragImg)
-        beginDraggingSession(with: [item], event: event, source: self)
+
+        let session = beginDraggingSession(with: [item], event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -287,7 +306,17 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         _ session: NSDraggingSession,
         sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
-        return .copy
+        return [.copy, .link, .generic]
+    }
+
+    func draggingSession(
+        _ session: NSDraggingSession,
+        endedAt screenPoint: NSPoint,
+        operation: NSDragOperation
+    ) {
+        mouseDownPoint = nil
+        didStartDrag = false
+        onDragEnded?()
     }
 
     func showGrantedState() {
@@ -306,6 +335,18 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
     }
 }
 
+@MainActor
+private final class OnboardingRootView: NSView {
+    weak var pillView: NSView?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let pillView else { return nil }
+        let local = convert(point, from: superview)
+        guard pillView.frame.contains(local) else { return nil }
+        return pillView.hitTest(local)
+    }
+}
+
 /// Minimal floating drag-to-grant Accessibility prompt modeled after a clean floating pill
 /// + upward curly arrow anchored over the bottom of macOS System Settings.
 /// Timers run ONLY while this panel is on screen (0.0% idle CPU once dismissed).
@@ -318,7 +359,7 @@ public final class OnboardingWindowController: NSWindowController {
     #endif
 
     private let targetURL: URL
-    private let rootView = NSView()
+    private let rootView = OnboardingRootView()
     private let arrowView = CurlyArrowView()
     private let pillView: DragPermissionPillView
 
@@ -346,6 +387,8 @@ public final class OnboardingWindowController: NSWindowController {
         panel.level = .floating
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.isReleasedWhenClosed = false
 
@@ -360,11 +403,15 @@ public final class OnboardingWindowController: NSWindowController {
     private func setupUI(in panel: NSPanel) {
         rootView.frame = NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.totalHeight)
         rootView.wantsLayer = true
+        rootView.pillView = pillView
         panel.contentView = rootView
 
         pillView.frame = NSRect(x: 12, y: 12, width: Self.panelWidth - 24, height: Self.pillHeight)
         pillView.onCloseClicked = { [weak self] in
             self?.closeOnboarding()
+        }
+        pillView.onDragEnded = { [weak self] in
+            self?.checkPermission()
         }
         rootView.addSubview(pillView)
 
