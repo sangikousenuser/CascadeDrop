@@ -38,6 +38,7 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
     private var hoveredPanelDepth: Int?
     private var hoveredRowIndex: Int?
     private var subfolderHoverWorkItem: DispatchWorkItem?
+    private var childCloseGraceWorkItem: DispatchWorkItem?
 
     // Safe Triangle tracking
     private var lastCursorPoint: CGPoint?
@@ -105,7 +106,10 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
         // 2. Cursor is outside all open panels
         dragBadge.updatePosition(cursorScreenPoint: cursorLocation, visible: false)
         cancelSubfolderHoverTimer()
+        cancelChildCloseGraceTimer()
         cancelSafeTriangleFallback()
+        hoveredPanelDepth = nil
+        hoveredRowIndex = nil
 
         // Close drop slot on deepest panel if it was open
         if let deepest = openPanels.last, deepest.isDropSlotOpen {
@@ -187,6 +191,7 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
         isCompletingDrop = true
         cancelRootHoverTimer()
         cancelSubfolderHoverTimer()
+        cancelChildCloseGraceTimer()
         cancelSafeTriangleFallback()
 
         let itemsToMove = draggedURLs
@@ -241,6 +246,7 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
         draggedURLs = []
         cancelRootHoverTimer()
         cancelSubfolderHoverTimer()
+        cancelChildCloseGraceTimer()
         cancelSafeTriangleFallback()
         dragBadge.hideImmediately()
 
@@ -295,23 +301,31 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
 
         let hitRow = panel.rowIndex(at: cursorLocation)
 
-        // Determine whether this panel should open its Drop Target Slot:
-        // Open drop slot when cursor is inside the deepest panel and either:
-        //  - over a file row, empty area, or the drop slot itself
-        //  - (not hovering an unexpanded subfolder that's about to spring open, though if panel only has files or cursor is on files/empty, open immediately!)
+        // Determine whether this panel should open its Drop Target Slot.
+        // CRITICAL anti-jitter rule:
+        // Opening the Drop Slot shifts `rowsContainerView` down by 28pt. If hovering a folder row
+        // closed the slot again, the rows would jump back up by 28pt right under the cursor, causing
+        // an infinite oscillation loop between folder and file rows!
+        // Therefore:
+        // - Once the Drop Slot is open on the deepest panel, KEEP IT OPEN while the cursor stays
+        //   inside this panel (it only closes when leaving the panel or when a child panel opens).
+        // - On a non-deepest panel (which has an open child panel), keep the Drop Slot closed.
         let hoveringFolderRow: Bool = {
             guard let idx = hitRow, idx < panel.nodes.count else { return false }
             return panel.nodes[idx].isDirectory
         }()
 
+        // Close drop slots on any OTHER panels (not the one currently under the cursor)
+        for other in openPanels where other !== panel && other.isDropSlotOpen {
+            other.setDropSlotOpen(false, animated: true)
+        }
+
         if isDeepestPanel {
-            let shouldOpenSlot = !hoveringFolderRow
-            if panel.isDropSlotOpen != shouldOpenSlot {
-                panel.setDropSlotOpen(shouldOpenSlot, animated: true)
-            }
-        } else {
-            if panel.isDropSlotOpen {
-                panel.setDropSlotOpen(false, animated: true)
+            if !panel.isDropSlotOpen {
+                let hasNoSubfolders = !panel.nodes.contains(where: \.isDirectory)
+                if hasNoSubfolders || !hoveringFolderRow {
+                    panel.setDropSlotOpen(true, animated: true)
+                }
             }
         }
 
@@ -327,9 +341,11 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
         guard let rowIdx = hitRow, rowIdx < panel.nodes.count else {
             // Cursor is in drop slot or padding inside this panel
             if isDeepestPanel {
+                cancelChildCloseGraceTimer()
                 panel.clearAllRowHighlights(animated: true)
-                // Keep immediate parent row as active accent blue when deepest panel is the drop target
                 updateAncestorAndTargetHighlights()
+            } else {
+                scheduleChildCloseGrace(fromDepth: depth + 1, openDropSlotOn: panel)
             }
             return
         }
@@ -337,9 +353,14 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
         let node = panel.nodes[rowIdx]
 
         if node.isDirectory {
-            // Close any open child panel if cursor moved to a different folder row on this panel
-            if depth + 1 < openPanels.count, openPanels[depth + 1].directoryURL != node.url {
-                closePanels(fromDepth: depth + 1)
+            let childMatchesHovered = (depth + 1 < openPanels.count && openPanels[depth + 1].directoryURL == node.url)
+
+            if childMatchesHovered {
+                cancelChildCloseGraceTimer()
+            } else if depth + 1 < openPanels.count {
+                // Moving to a sibling folder: give a short grace delay before closing the old child panel
+                // so tiny wobbles across a row seam never flicker.
+                scheduleChildCloseGrace(fromDepth: depth + 1, openDropSlotOn: nil)
             }
 
             // Highlight this hovered folder row as active accent blue, ancestors as translucent gray
@@ -348,25 +369,49 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
             markAncestorRows(upToDepth: depth - 1)
 
             // Spring-load subfolder if not already open and within pool capacity
-            let alreadyOpen = (depth + 1 < openPanels.count && openPanels[depth + 1].directoryURL == node.url)
-            if !alreadyOpen && depth + 1 < CascadeMetrics.maxPooledPanels {
-                // Guard against expanding a dragged folder itself
+            if !childMatchesHovered && depth + 1 < CascadeMetrics.maxPooledPanels {
                 let isDraggedFolder = draggedURLs.contains { $0.standardizedFileURL == node.url.standardizedFileURL }
                 if !isDraggedFolder {
                     scheduleSubfolderExpansion(parentPanel: panel, rowIndex: rowIdx, folderNode: node)
                 }
             }
         } else {
-            // Hovering a file row: close any deeper child panels
+            // Hovering a file row: if a deeper child panel is open, close it after a short grace delay
+            // (prevents flickering when grazing the boundary between an expanded folder and a file).
             if depth + 1 < openPanels.count {
-                closePanels(fromDepth: depth + 1)
-            }
-            panel.clearAllRowHighlights(animated: true)
-            updateAncestorAndTargetHighlights()
-            if !panel.isDropSlotOpen {
-                panel.setDropSlotOpen(true, animated: true)
+                scheduleChildCloseGrace(fromDepth: depth + 1, openDropSlotOn: panel)
+            } else {
+                cancelChildCloseGraceTimer()
+                panel.clearAllRowHighlights(animated: true)
+                updateAncestorAndTargetHighlights()
+                if !panel.isDropSlotOpen {
+                    panel.setDropSlotOpen(true, animated: true)
+                }
             }
         }
+    }
+
+    private func scheduleChildCloseGrace(fromDepth startDepth: Int, openDropSlotOn panel: CascadePanel?) {
+        cancelChildCloseGraceTimer()
+        let token = sessionToken
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.sessionToken == token, self.isSessionActive, !self.isCompletingDrop else { return }
+            self.closePanels(fromDepth: startDepth)
+            if let panel, self.openPanels.last === panel {
+                panel.clearAllRowHighlights(animated: true)
+                self.updateAncestorAndTargetHighlights()
+                if !panel.isDropSlotOpen {
+                    panel.setDropSlotOpen(true, animated: true)
+                }
+            }
+        }
+        childCloseGraceWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: item)
+    }
+
+    private func cancelChildCloseGraceTimer() {
+        childCloseGraceWorkItem?.cancel()
+        childCloseGraceWorkItem = nil
     }
 
     private func scheduleSafeTriangleFallback(panel: CascadePanel, cursorLocation: CGPoint) {
@@ -470,15 +515,18 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
                 guard let parentRowRect = parentPanel.rowFrameInScreen(at: rowIndex) else { return }
 
                 let nodes = (try? result.get()) ?? []
+                self.cancelChildCloseGraceTimer()
                 self.closePanels(fromDepth: targetDepth)
 
-                let screen = Self.screenContaining(point: CGPoint(x: parentRowRect.midX, y: parentRowRect.midY))
+                guard let updatedParentRowRect = parentPanel.rowFrameInScreen(at: rowIndex) else { return }
+
+                let screen = Self.screenContaining(point: CGPoint(x: updatedParentRowRect.midX, y: updatedParentRowRect.midY))
                 let visibleFrame = screen.visibleFrame
                 let maxH = floor(visibleFrame.height * CascadeMetrics.maxHeightScreenRatio)
                 let size = CascadePanel.preferredSize(for: nodes, maxHeight: maxH)
                 let placement = SmartPositioner.childPlacement(
                     parentPanelFrame: parentPanel.cardFrame,
-                    parentRowRect: parentRowRect,
+                    parentRowRect: updatedParentRowRect,
                     panelSize: size,
                     preferredDirection: parentPanel.expandDirection,
                     visibleFrame: visibleFrame
@@ -616,6 +664,7 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
     private func resetInternalState(hidePanelsImmediately: Bool) {
         cancelRootHoverTimer()
         cancelSubfolderHoverTimer()
+        cancelChildCloseGraceTimer()
         cancelSafeTriangleFallback()
         dragBadge.hideImmediately()
         pendingRootTarget = nil

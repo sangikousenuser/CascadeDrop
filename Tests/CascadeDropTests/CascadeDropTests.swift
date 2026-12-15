@@ -300,4 +300,37 @@ final class CascadeDropTests: XCTestCase {
         XCTAssertEqual(leftPlace.arrowMode, .pointRight)
         XCTAssertTrue(screen.contains(leftPlace.windowFrame))
     }
+
+    @MainActor
+    func testMixedPanelDropSlotDoesNotOscillateBetweenFolderAndFile() {
+        let dir = URL(fileURLWithPath: "/tmp/mixed", isDirectory: true)
+        let folder = FileNode(url: dir.appendingPathComponent("Subfolder", isDirectory: true), isDirectory: true)
+        let file = FileNode(url: dir.appendingPathComponent("Report.pdf"), isDirectory: false, modificationDate: Date())
+
+        let panel = CascadePanel()
+        let size = CascadePanel.preferredSize(for: [folder, file], maxHeight: 400)
+        let cardFrame = CGRect(x: 300, y: 300, width: size.width, height: size.height)
+        panel.configure(depth: 0, directoryURL: dir, nodes: [folder, file], cardFrame: cardFrame, direction: .right, maxAllowedHeight: 400)
+
+        // Initially closed: row 0 is folder, row 1 is file
+        XCTAssertFalse(panel.isDropSlotOpen)
+        let folderFrameClosed = panel.rowFrameInScreen(at: 0)!
+        let fileFrameClosed = panel.rowFrameInScreen(at: 1)!
+        XCTAssertEqual(panel.rowIndex(at: CGPoint(x: folderFrameClosed.midX, y: folderFrameClosed.midY)), 0)
+        XCTAssertEqual(panel.rowIndex(at: CGPoint(x: fileFrameClosed.midX, y: fileFrameClosed.midY)), 1)
+
+        // Open drop slot: rows shift down by exactly 28pt and hit-testing matches shifted frames
+        panel.setDropSlotOpen(true, animated: false)
+        XCTAssertTrue(panel.isDropSlotOpen)
+        let folderFrameOpen = panel.rowFrameInScreen(at: 0)!
+        let fileFrameOpen = panel.rowFrameInScreen(at: 1)!
+        XCTAssertEqual(folderFrameClosed.midY - folderFrameOpen.midY, CascadeMetrics.rowHeight, accuracy: 1.0)
+        XCTAssertEqual(panel.rowIndex(at: CGPoint(x: folderFrameOpen.midX, y: folderFrameOpen.midY)), 0)
+        XCTAssertEqual(panel.rowIndex(at: CGPoint(x: fileFrameOpen.midX, y: fileFrameOpen.midY)), 1)
+        // Top area is now drop slot (rowIndex == nil, isPointInDropSlotArea == true)
+        XCTAssertTrue(panel.isPointInDropSlotArea(CGPoint(x: folderFrameClosed.midX, y: folderFrameClosed.midY)))
+        XCTAssertNil(panel.rowIndex(at: CGPoint(x: folderFrameClosed.midX, y: folderFrameClosed.midY)))
+
+        panel.resetAndOrderOut()
+    }
 }
