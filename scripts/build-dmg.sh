@@ -39,7 +39,11 @@ fi
 
 # Patch CFBundleShortVersionString in staged Info.plist to match release version
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$STAGING_DIR/CascadeDrop.app/Contents/Info.plist"
-codesign --force --deep --sign - --identifier com.cascadedrop.app "$STAGING_DIR/CascadeDrop.app"
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    codesign --force --deep --sign "$CODESIGN_IDENTITY" --options runtime --identifier com.cascadedrop.app "$STAGING_DIR/CascadeDrop.app"
+else
+    codesign --force --deep --sign - --identifier com.cascadedrop.app "$STAGING_DIR/CascadeDrop.app"
+fi
 codesign --verify --deep --strict "$STAGING_DIR/CascadeDrop.app"
 
 # Add Applications symlink for drag-and-drop install

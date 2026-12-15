@@ -5,6 +5,8 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIG="debug"
 SHOULD_RUN=false
 UNIVERSAL=false
+AUTO_SIGN=false
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
 INSTALL_DIR=""
 
 while [[ $# -gt 0 ]]; do
@@ -12,6 +14,11 @@ while [[ $# -gt 0 ]]; do
         --release) CONFIG="release"; shift ;;
         --run) SHOULD_RUN=true; shift ;;
         --universal) UNIVERSAL=true; shift ;;
+        --auto-sign) AUTO_SIGN=true; shift ;;
+        --sign)
+            SIGN_IDENTITY="$2"
+            shift 2
+            ;;
         --install) INSTALL_DIR="/Applications"; shift ;;
         --output-dir)
             INSTALL_DIR="$2"
@@ -62,8 +69,24 @@ if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
     cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_PATH/Contents/Resources/AppIcon.icns"
 fi
 
-# Ad-hoc local bundle seal (no Apple Developer certificate required).
-codesign --force --deep --sign - --identifier com.cascadedrop.app "$APP_PATH"
+# Determine signing identity:
+# - Explicit --sign / CODESIGN_IDENTITY (e.g. Developer ID Application in CI)
+# - Or --auto-sign: pick a stable local certificate (Developer ID / Apple Development / CascadeDrop Local Signer)
+#   so macOS TCC preserves Accessibility & Full Disk Access across future updates.
+# - Otherwise ad-hoc "-" seal (works on any Mac with zero certificates).
+if [[ -z "$SIGN_IDENTITY" && "$AUTO_SIGN" == true ]]; then
+    DETECTED=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application|Apple Development|CascadeDrop Local Signer/ {print $2; exit}')
+    if [[ -n "$DETECTED" ]]; then
+        SIGN_IDENTITY="$DETECTED"
+    fi
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+    echo "Signing with stable identity: $SIGN_IDENTITY"
+    codesign --force --deep --sign "$SIGN_IDENTITY" --identifier com.cascadedrop.app "$APP_PATH"
+else
+    codesign --force --deep --sign - --identifier com.cascadedrop.app "$APP_PATH"
+fi
 codesign --verify --deep --strict "$APP_PATH"
 
 echo "Built: $APP_PATH"

@@ -32,13 +32,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         releaseUpdater.onAvailableReleaseChanged = { [weak self] _ in
             self?.updateMenuItems()
         }
+
+        let justUpdated = ReleaseUpdater.consumeJustUpdatedFlag()
         if FinderAXInspector.hasAllRecommendedPermissions {
             dragMonitor.start()
-            if OnboardingState.consumePendingWelcomeAfterSetup() {
+            if !justUpdated && OnboardingState.consumePendingWelcomeAfterSetup() {
                 showWelcomeTutorial()
             } else {
+                OnboardingState.clearPendingWelcome()
                 releaseUpdater.checkOnLaunchIfDue()
             }
+        } else if justUpdated && FinderAXInspector.isAccessibilityTrusted {
+            // Post-update launch where Accessibility persisted: start silently without re-opening onboarding.
+            OnboardingState.clearPendingWelcome()
+            dragMonitor.start()
         } else {
             showOnboardingWindow(startingAt: nil)
         }

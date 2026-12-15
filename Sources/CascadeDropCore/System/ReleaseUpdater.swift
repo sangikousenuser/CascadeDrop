@@ -158,6 +158,7 @@ private final class UpdateProgressWindowController: NSWindowController {
 public final class ReleaseUpdater {
     public nonisolated static let defaultRepo = "sangikousenuser/CascadeDrop"
     private static let lastCheckKey = "CascadeDrop.lastUpdateCheckTimestamp"
+    private static let justUpdatedKey = "CascadeDrop.justUpdated"
     private static let throttleInterval: TimeInterval = 12 * 3600
 
     public private(set) var availableRelease: GitHubReleaseInfo?
@@ -186,6 +187,46 @@ public final class ReleaseUpdater {
 
     public nonisolated static func parseReleaseJSON(_ data: Data) throws -> GitHubReleaseInfo {
         try JSONDecoder().decode(GitHubReleaseInfo.self, from: data)
+    }
+
+    @discardableResult
+    public static func consumeJustUpdatedFlag(defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.bool(forKey: justUpdatedKey) else { return false }
+        defaults.set(false, forKey: justUpdatedKey)
+        return true
+    }
+
+    /// Parses the leaf signing `Authority=` from `codesign -dvvv` stderr output.
+    /// Returns `nil` for ad-hoc / unsigned bundles (`Signature=adhoc`).
+    public nonisolated static func parseSigningAuthority(fromCodesignOutput output: String) -> String? {
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("Authority=") {
+                let authority = String(line.dropFirst("Authority=".count)).trimmingCharacters(in: .whitespaces)
+                if !authority.isEmpty {
+                    return authority
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func signingAuthority(of appURL: URL) -> String? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        proc.arguments = ["-dvvv", appURL.path]
+        let errPipe = Pipe()
+        proc.standardError = errPipe
+        proc.standardOutput = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            let text = String(data: data, encoding: .utf8) ?? ""
+            return parseSigningAuthority(fromCodesignOutput: text)
+        } catch {
+            return nil
+        }
     }
 
     /// Performs a single throttled check at launch (no recurring timers -> 0.0% idle CPU).
@@ -324,13 +365,15 @@ public final class ReleaseUpdater {
 
                 let stagedAppURL = try await Self.extractAndStageApp(
                     fromDMG: downloadedTempURL,
-                    intoParentDirectory: parentDir
+                    intoParentDirectory: parentDir,
+                    currentAppURL: currentAppURL
                 )
 
                 progress.dismiss()
                 self.progressController = nil
                 self.isInstalling = false
 
+                UserDefaults.standard.set(true, forKey: Self.justUpdatedKey)
                 Self.replaceAppAndRelaunch(stagedAppURL: stagedAppURL, targetAppURL: currentAppURL)
             } catch {
                 progress.dismiss()
@@ -343,7 +386,8 @@ public final class ReleaseUpdater {
 
     private nonisolated static func extractAndStageApp(
         fromDMG tempDownloadURL: URL,
-        intoParentDirectory parentDir: URL
+        intoParentDirectory parentDir: URL,
+        currentAppURL: URL
     ) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -380,6 +424,24 @@ public final class ReleaseUpdater {
                     }
                     try fm.copyItem(at: sourceApp, to: stagedApp)
                     _ = runProcess("/usr/bin/xattr", ["-cr", stagedApp.path])
+
+                    // Preserve the currently running app's certificate signing identity (if non-adhoc)
+                    // so macOS TCC keeps Accessibility & Full Disk Access across updates without resetting!
+                    if let currentAuthority = signingAuthority(of: currentAppURL) {
+                        let newAuthority = signingAuthority(of: stagedApp)
+                        if newAuthority != currentAuthority {
+                            _ = runProcess(
+                                "/usr/bin/codesign",
+                                [
+                                    "--force",
+                                    "--deep",
+                                    "--sign", currentAuthority,
+                                    "--identifier", "com.cascadedrop.app",
+                                    stagedApp.path
+                                ]
+                            )
+                        }
+                    }
 
                     continuation.resume(returning: stagedApp)
                 } catch {

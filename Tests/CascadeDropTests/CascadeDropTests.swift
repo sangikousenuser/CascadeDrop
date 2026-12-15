@@ -374,4 +374,25 @@ final class CascadeDropTests: XCTestCase {
         XCTAssertFalse(ReleaseUpdater.isNewerRelease(release, than: "1.3.0"))
         XCTAssertFalse(ReleaseUpdater.isNewerRelease(release, than: "2.0.0"))
     }
+
+    func testParseSigningAuthorityExtractsLeafCertificateAndIgnoresAdhoc() {
+        let certOutput = """
+        Executable=/Applications/CascadeDrop.app/Contents/MacOS/CascadeDrop
+        Identifier=com.cascadedrop.app
+        Authority=Developer ID Application: Example Dev (TEAM123456)
+        Authority=Developer ID Certification Authority
+        Authority=Apple Root CA
+        """
+        XCTAssertEqual(
+            ReleaseUpdater.parseSigningAuthority(fromCodesignOutput: certOutput),
+            "Developer ID Application: Example Dev (TEAM123456)"
+        )
+
+        let adhocOutput = """
+        Executable=/Applications/CascadeDrop.app/Contents/MacOS/CascadeDrop
+        Identifier=com.cascadedrop.app
+        Signature=adhoc
+        """
+        XCTAssertNil(ReleaseUpdater.parseSigningAuthority(fromCodesignOutput: adhocOutput))
+    }
 }
