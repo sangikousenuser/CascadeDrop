@@ -50,6 +50,10 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
     /// Optional callback invoked when a session ends (after drop or cancel).
     public var onSessionEnded: (() -> Void)?
 
+    /// Optional callback invoked on the main actor after files are successfully moved,
+    /// providing `(originalURL, movedURL)` pairs for `⌘Z` undo tracking.
+    public var onItemsMoved: (([MovedItemPair]) -> Void)?
+
     public init(
         directoryProvider: DirectoryListingProvider = FileSystemDirectoryProvider.shared,
         moveHandler: @escaping FileMoveHandler = { items, destination, completion in
@@ -208,8 +212,22 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
             ? firstURL.lastPathComponent
             : "\(firstURL.lastPathComponent) (+\(itemsToMove.count - 1))"
 
-        // 1. Begin background file move immediately
-        moveHandler(itemsToMove, destinationURL) { _ in }
+        // 1. Begin background file move immediately and record undo pairs on success
+        moveHandler(itemsToMove, destinationURL) { [weak self] result in
+            if case .success(let movedURLs) = result {
+                let pairs: [MovedItemPair] = zip(itemsToMove, movedURLs).compactMap { orig, moved in
+                    let normOrig = orig.standardizedFileURL
+                    let normMoved = moved.standardizedFileURL
+                    guard normOrig != normMoved else { return nil }
+                    return MovedItemPair(originalURL: normOrig, movedURL: normMoved)
+                }
+                if !pairs.isEmpty {
+                    DispatchQueue.main.async {
+                        self?.onItemsMoved?(pairs)
+                    }
+                }
+            }
+        }
 
         // 2. Suction flight (0.16s) -> confirmation crossfade (0.14s) -> hold (0.55s) -> reverse cascade dismiss
         let targetIconRect = useDropSlotOnPanel.dropSlotIconFrameInScreen()

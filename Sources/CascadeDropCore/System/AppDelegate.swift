@@ -5,12 +5,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
     private let toggleItem = NSMenuItem(title: L10n.string("menu.enable"), action: #selector(toggleMonitoring), keyEquivalent: "")
+    private let undoItem = NSMenuItem(title: L10n.string("undo.menu.empty"), action: #selector(undoLastMove), keyEquivalent: "z")
     private let accessibilityItem = NSMenuItem(title: "", action: #selector(openAccessibilityOnboarding), keyEquivalent: "")
     private let fullDiskAccessItem = NSMenuItem(title: "", action: #selector(openFullDiskAccessOnboarding), keyEquivalent: "")
     private let updateItem = NSMenuItem(title: L10n.string("menu.checkUpdates"), action: #selector(checkForUpdates), keyEquivalent: "")
 
     private lazy var coordinator = CascadeCoordinator()
     private lazy var dragMonitor = DragMonitor(coordinator: coordinator)
+    private let moveUndoManager = MoveUndoManager()
+    private lazy var undoHUDToast = UndoHUDToast()
     private let releaseUpdater = ReleaseUpdater()
     private var isMonitoringDesired = true
     private var onboardingController: OnboardingWindowController?
@@ -29,6 +32,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         NSApp.setActivationPolicy(.accessory)
 
         setupStatusBar()
+        coordinator.onItemsMoved = { [weak self] pairs in
+            self?.moveUndoManager.recordMove(pairs: pairs)
+        }
+        moveUndoManager.onStackChanged = { [weak self] in
+            self?.updateMenuItems()
+        }
+        moveUndoManager.onUndoCompleted = { [weak self] result in
+            guard let self else { return }
+            let message: String
+            if result.restoredURLs.count == 1 {
+                message = L10n.format("undo.toast.single", result.originalPrimaryName)
+            } else {
+                message = L10n.format("undo.toast.multiple", result.restoredURLs.count)
+            }
+            self.undoHUDToast.show(message: message)
+        }
         releaseUpdater.onAvailableReleaseChanged = { [weak self] _ in
             self?.updateMenuItems()
         }
@@ -54,6 +73,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     public func applicationWillTerminate(_ notification: Notification) {
         onboardingController?.closeOnboarding()
+        moveUndoManager.setHotkeyMonitoringAllowed(false)
         dragMonitor.stop()
     }
 
@@ -75,6 +95,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        undoItem.target = self
+        menu.addItem(undoItem)
+
+        menu.addItem(.separator())
 
         accessibilityItem.target = self
         menu.addItem(accessibilityItem)
@@ -115,6 +140,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private func updateMenuItems() {
         toggleItem.state = isMonitoringDesired ? .on : .off
 
+        if let latest = moveUndoManager.latestRecord {
+            undoItem.title = L10n.format("undo.menu.named", latest.primaryDisplayName)
+            undoItem.isEnabled = true
+        } else {
+            undoItem.title = L10n.string("undo.menu.empty")
+            undoItem.isEnabled = false
+        }
+
         if FinderAXInspector.isAccessibilityTrusted {
             accessibilityItem.title = L10n.string("menu.accessibility.granted")
             accessibilityItem.isEnabled = false
@@ -152,6 +185,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // Pause drag monitor while onboarding is open so dragging the app icon
         // into System Settings never triggers a cascade drag session.
         dragMonitor.stop()
+        moveUndoManager.setHotkeyMonitoringAllowed(false)
 
         if onboardingController == nil {
             let controller = OnboardingWindowController()
@@ -166,6 +200,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 self.onboardingController = nil
                 if self.isMonitoringDesired {
                     self.dragMonitor.start()
+                    self.moveUndoManager.setHotkeyMonitoringAllowed(true)
                 }
                 self.updateMenuItems()
             }
@@ -199,6 +234,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     // MARK: - Actions
 
+    @objc private func undoLastMove() {
+        _ = moveUndoManager.undoLastMove()
+    }
+
     @objc private func checkForUpdates() {
         releaseUpdater.promptAvailableUpdateIfPresent()
     }
@@ -207,8 +246,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         isMonitoringDesired.toggle()
         if isMonitoringDesired && onboardingController == nil {
             dragMonitor.start()
+            moveUndoManager.setHotkeyMonitoringAllowed(true)
         } else {
             dragMonitor.stop()
+            moveUndoManager.setHotkeyMonitoringAllowed(false)
         }
         updateMenuItems()
     }

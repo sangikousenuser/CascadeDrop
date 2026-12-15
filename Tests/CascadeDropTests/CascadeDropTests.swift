@@ -395,4 +395,43 @@ final class CascadeDropTests: XCTestCase {
         """
         XCTAssertNil(ReleaseUpdater.parseSigningAuthority(fromCodesignOutput: adhocOutput))
     }
+
+    // MARK: - MoveUndoManager & Restore
+
+    @MainActor
+    func testMoveUndoRestoresFileToOriginalFolderAndNotifiesHUD() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("CascadeDropUndo-\(UUID().uuidString)")
+        let srcDir = tempRoot.appendingPathComponent("Desktop", isDirectory: true)
+        let dstDir = tempRoot.appendingPathComponent("Clients/Invoices", isDirectory: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let origURL = srcDir.appendingPathComponent("Invoice December.pdf")
+        let movedURL = dstDir.appendingPathComponent("Invoice December 2.pdf")
+        try Data("pdf".utf8).write(to: movedURL)
+
+        let manager = MoveUndoManager()
+        manager.setHotkeyMonitoringAllowed(false)
+        manager.recordMove(pairs: [MovedItemPair(originalURL: origURL, movedURL: movedURL)])
+        XCTAssertTrue(manager.canUndo)
+        XCTAssertEqual(manager.latestRecord?.primaryDisplayName, "Invoice December.pdf")
+
+        let exp = expectation(description: "Undo restores file")
+        var restoredResult: UndoRestoreResult?
+        manager.onUndoCompleted = { result in
+            restoredResult = result
+            exp.fulfill()
+        }
+
+        XCTAssertTrue(manager.undoLastMove())
+        wait(for: [exp], timeout: 5.0)
+
+        XCTAssertFalse(manager.canUndo)
+        XCTAssertEqual(restoredResult?.originalPrimaryName, "Invoice December.pdf")
+        XCTAssertEqual(restoredResult?.restoredURLs.first?.standardizedFileURL, origURL.standardizedFileURL)
+        XCTAssertTrue(fm.fileExists(atPath: origURL.path))
+        XCTAssertFalse(fm.fileExists(atPath: movedURL.path))
+    }
 }

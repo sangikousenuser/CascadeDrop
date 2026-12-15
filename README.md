@@ -21,7 +21,7 @@ Built with **Pure AppKit + Core Animation**, **zero external dependencies**, and
 - **0.0% Idle CPU**: Completely event-driven via `.leftMouseDragged` + `NSPasteboard(name: .drag).changeCount` with `~100ms` settle debouncing before querying `AXUIElementCopyElementAtPosition`. Zero background polling when idle.
 - **Pooled Panels & Cached Icons**: Reuses up to 6 `CascadePanel` instances and caches `16×16pt` row icons by `UTType`.
 - **Smart Positioning & Safe Triangle**: Auto-expands left or right based on screen space, aligns child panels to the parent row, and protects diagonal cursor movement between parent and child panels.
-- **Safe File Moves**: Moves single or multiple files asynchronously without overwriting (auto-renames collisions like `Invoice December 2.pdf`), prevents moving folders into themselves/descendants, and cancels cleanly on `Esc` or outside drop.
+- **Safe File Moves & `⌘Z` Undo**: Moves single or multiple files asynchronously without overwriting (auto-renames collisions like `Invoice December 2.pdf`), prevents moving folders into themselves/descendants, cancels cleanly on `Esc` or outside drop, and supports `⌘Z` in Finder/Desktop with a Liquid Glass HUD toast to restore moved files back to their original folder.
 - **Minimal Drag-to-Grant Accessibility Prompt**: Opens System Settings and floats a clean pill (`Drag this icon into the list above`) with a curved arrow right over the Accessibility pane.
 - **Built-in `#if DEBUG` Sandbox**: Test the full cascade, drop slot, suction landing, and reverse staggered dismissal animations on a mock desktop without touching real files.
 

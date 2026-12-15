@@ -109,4 +109,48 @@ public enum SafeFileMover {
             }
         }
     }
+
+    /// Asynchronously restores previously moved files back to their original directories
+    /// without overwriting any newly created files.
+    public static func restoreMovedPairs(
+        _ pairs: [MovedItemPair],
+        completion: @escaping @Sendable (Result<[URL], Error>) -> Void
+    ) {
+        moveQueue.async {
+            let fm = FileManager.default
+            var restoredURLs: [URL] = []
+            restoredURLs.reserveCapacity(pairs.count)
+
+            do {
+                for pair in pairs {
+                    let currentURL = pair.movedURL.standardizedFileURL
+                    guard fm.fileExists(atPath: currentURL.path) else { continue }
+
+                    let originalDir = pair.originalURL.deletingLastPathComponent().standardizedFileURL
+                    var isDir: ObjCBool = false
+                    guard fm.fileExists(atPath: originalDir.path, isDirectory: &isDir),
+                          isDir.boolValue else {
+                        throw SafeFileMoveError.invalidDestination(originalDir)
+                    }
+
+                    if currentURL.deletingLastPathComponent().standardizedFileURL == originalDir,
+                       currentURL.lastPathComponent == pair.originalURL.lastPathComponent {
+                        restoredURLs.append(currentURL)
+                        continue
+                    }
+
+                    let targetURL = uniqueDestinationURL(
+                        for: pair.originalURL.standardizedFileURL,
+                        in: originalDir,
+                        fileManager: fm
+                    )
+                    try fm.moveItem(at: currentURL, to: targetURL)
+                    restoredURLs.append(targetURL)
+                }
+                completion(.success(restoredURLs))
+            } catch {
+                completion(.failure(error))
+            }
+        }
+    }
 }

@@ -87,6 +87,11 @@ public enum L10n {
             "update.progress.downloading": "Downloading CascadeDrop %@…",
             "update.progress.installing": "Installing update and relaunching…",
 
+            "undo.menu.empty": "Undo Last Move",
+            "undo.menu.named": "Undo Move “%@”",
+            "undo.toast.single": "Restored “%@”",
+            "undo.toast.multiple": "Restored %d items",
+
             "panel.emptyFolder": "Empty Folder",
             "slot.now": "Now",
 
@@ -141,6 +146,11 @@ public enum L10n {
             "update.error.title": "アップデートに失敗しました",
             "update.progress.downloading": "CascadeDrop %@ をダウンロード中…",
             "update.progress.installing": "インストールして再起動しています…",
+
+            "undo.menu.empty": "直前の移動を取り消す",
+            "undo.menu.named": "「%@」の移動を取り消す",
+            "undo.toast.single": "「%@」を元に戻しました",
+            "undo.toast.multiple": "%d件のファイルを元に戻しました",
 
             "panel.emptyFolder": "空のフォルダ",
             "slot.now": "今",
@@ -197,6 +207,11 @@ public enum L10n {
             "update.progress.downloading": "正在下载 CascadeDrop %@…",
             "update.progress.installing": "正在安装并重新启动…",
 
+            "undo.menu.empty": "撤销上次移动",
+            "undo.menu.named": "撤销移动“%@”",
+            "undo.toast.single": "已还原“%@”",
+            "undo.toast.multiple": "已还原 %d 个项目",
+
             "panel.emptyFolder": "空文件夹",
             "slot.now": "刚刚",
 
@@ -242,6 +257,11 @@ public enum L10n {
             "update.error.title": "更新失敗",
             "update.progress.downloading": "正在下載 CascadeDrop %@…",
             "update.progress.installing": "正在安裝並重新啟動…",
+
+            "undo.menu.empty": "還原上次移動",
+            "undo.menu.named": "還原移動「%@」",
+            "undo.toast.single": "已還原「%@」",
+            "undo.toast.multiple": "已還原 %d 個項目",
 
             "panel.emptyFolder": "空資料夾",
             "slot.now": "剛剛",
@@ -289,6 +309,11 @@ public enum L10n {
             "update.progress.downloading": "CascadeDrop %@ 다운로드 중…",
             "update.progress.installing": "업데이트 설치 및 재시작 중…",
 
+            "undo.menu.empty": "최근 이동 실행 취소",
+            "undo.menu.named": "‘%@’ 이동 실행 취소",
+            "undo.toast.single": "‘%@’ 원래 위치로 복원됨",
+            "undo.toast.multiple": "%d개 항목 복원됨",
+
             "panel.emptyFolder": "빈 폴더",
             "slot.now": "방금",
 
@@ -334,6 +359,11 @@ public enum L10n {
             "update.error.title": "Update fehlgeschlagen",
             "update.progress.downloading": "Lade CascadeDrop %@ herunter…",
             "update.progress.installing": "Installiere Update und starte neu…",
+
+            "undo.menu.empty": "Letztes Verschieben widerrufen",
+            "undo.menu.named": "Verschieben von „%@“ widerrufen",
+            "undo.toast.single": "„%@“ wiederhergestellt",
+            "undo.toast.multiple": "%d Objekte wiederhergestellt",
 
             "panel.emptyFolder": "Leerer Ordner",
             "slot.now": "Jetzt",
@@ -381,6 +411,11 @@ public enum L10n {
             "update.progress.downloading": "Téléchargement de CascadeDrop %@…",
             "update.progress.installing": "Installation et redémarrage…",
 
+            "undo.menu.empty": "Annuler le dernier déplacement",
+            "undo.menu.named": "Annuler le déplacement de « %@ »",
+            "undo.toast.single": "« %@ » restauré",
+            "undo.toast.multiple": "%d éléments restaurés",
+
             "panel.emptyFolder": "Dossier vide",
             "slot.now": "À l'instant",
 
@@ -426,6 +461,11 @@ public enum L10n {
             "update.error.title": "Error al actualizar",
             "update.progress.downloading": "Descargando CascadeDrop %@…",
             "update.progress.installing": "Instalando actualización y reiniciando…",
+
+            "undo.menu.empty": "Deshacer último movimiento",
+            "undo.menu.named": "Deshacer movimiento de «%@»",
+            "undo.toast.single": "«%@» restaurado",
+            "undo.toast.multiple": "%d elementos restaurados",
 
             "panel.emptyFolder": "Carpeta vacía",
             "slot.now": "Ahora",
