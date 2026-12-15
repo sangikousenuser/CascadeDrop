@@ -76,6 +76,17 @@ public enum AppBundleBuilder {
     <dict>
         <key>CFBundleDevelopmentRegion</key>
         <string>en</string>
+        <key>CFBundleLocalizations</key>
+        <array>
+            <string>en</string>
+            <string>ja</string>
+            <string>zh-Hans</string>
+            <string>zh-Hant</string>
+            <string>ko</string>
+            <string>de</string>
+            <string>fr</string>
+            <string>es</string>
+        </array>
         <key>CFBundleExecutable</key>
         <string>CascadeDrop</string>
         <key>CFBundleIdentifier</key>

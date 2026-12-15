@@ -4,9 +4,9 @@ import AppKit
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
-    private let toggleItem = NSMenuItem(title: "CascadeDrop を有効にする", action: #selector(toggleMonitoring), keyEquivalent: "")
-    private let accessibilityItem = NSMenuItem(title: "アクセシビリティ権限を確認中...", action: #selector(openAccessibilityOnboarding), keyEquivalent: "")
-    private let fullDiskAccessItem = NSMenuItem(title: "フルディスクアクセスを確認中...", action: #selector(openFullDiskAccessOnboarding), keyEquivalent: "")
+    private let toggleItem = NSMenuItem(title: L10n.string("menu.enable"), action: #selector(toggleMonitoring), keyEquivalent: "")
+    private let accessibilityItem = NSMenuItem(title: "", action: #selector(openAccessibilityOnboarding), keyEquivalent: "")
+    private let fullDiskAccessItem = NSMenuItem(title: "", action: #selector(openFullDiskAccessOnboarding), keyEquivalent: "")
 
     private lazy var coordinator = CascadeCoordinator()
     private lazy var dragMonitor = DragMonitor(coordinator: coordinator)
@@ -68,14 +68,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         fullDiskAccessItem.target = self
         menu.addItem(fullDiskAccessItem)
 
-        let tutorialItem = NSMenuItem(title: "使い方を見る", action: #selector(openWelcomeTutorial), keyEquivalent: "")
+        let tutorialItem = NSMenuItem(title: L10n.string("menu.tutorial"), action: #selector(openWelcomeTutorial), keyEquivalent: "")
         tutorialItem.target = self
         menu.addItem(tutorialItem)
 
         #if DEBUG
         menu.addItem(.separator())
         let sandboxItem = NSMenuItem(
-            title: "Sandbox を開く (DEBUG)",
+            title: L10n.string("menu.sandbox"),
             action: #selector(openSandbox),
             keyEquivalent: "d"
         )
@@ -84,7 +84,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         #endif
 
         menu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "CascadeDrop を終了", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: L10n.string("menu.quit"), action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -99,18 +99,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         toggleItem.state = isMonitoringDesired ? .on : .off
 
         if FinderAXInspector.isAccessibilityTrusted {
-            accessibilityItem.title = "アクセシビリティ権限: 許可済み"
+            accessibilityItem.title = L10n.string("menu.accessibility.granted")
             accessibilityItem.isEnabled = false
         } else {
-            accessibilityItem.title = "アクセシビリティ権限: 未許可（設定を開く）"
+            accessibilityItem.title = L10n.string("menu.accessibility.denied")
             accessibilityItem.isEnabled = true
         }
 
         if FinderAXInspector.hasFullDiskAccess {
-            fullDiskAccessItem.title = "フルディスクアクセス: 許可済み"
+            fullDiskAccessItem.title = L10n.string("menu.fullDiskAccess.granted")
             fullDiskAccessItem.isEnabled = false
         } else {
-            fullDiskAccessItem.title = "フルディスクアクセス: 未許可（設定を開く）"
+            fullDiskAccessItem.title = L10n.string("menu.fullDiskAccess.denied")
             fullDiskAccessItem.isEnabled = true
         }
     }

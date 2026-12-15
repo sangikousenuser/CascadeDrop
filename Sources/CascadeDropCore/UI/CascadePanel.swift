@@ -62,14 +62,17 @@ public final class CascadePanel: NSPanel {
 
     private let hostView = CascadePanelDragHostView()
     private let cardView = FlippedView()
-    private let visualEffectView = NSVisualEffectView()
-    private let darkTintLayer = CALayer()
-    private let borderLayer = CALayer()
+    private let glassSurface = LiquidGlassSurfaceView(
+        cornerRadius: CascadeMetrics.panelCornerRadius,
+        tintColor: CascadeMetrics.panelDarkTint,
+        style: .regular,
+        flipped: true
+    )
     private let scrollView = NSScrollView()
     private let documentView = FlippedView()
     private let dropSlotView = DropSlotView()
     private let rowsContainerView = FlippedView()
-    private let emptyLabel = NSTextField(labelWithString: "Empty Folder")
+    private let emptyLabel = NSTextField(labelWithString: L10n.string("panel.emptyFolder"))
 
     private var rowPool: [CascadeRowView] = []
     private var activeRows: [CascadeRowView] = []
@@ -110,27 +113,7 @@ public final class CascadePanel: NSPanel {
         cardView.layer?.masksToBounds = false
         hostView.addSubview(cardView)
 
-        visualEffectView.material = .hudWindow
-        visualEffectView.blendingMode = .behindWindow
-        visualEffectView.state = .active
-        visualEffectView.appearance = NSAppearance(named: .darkAqua)
-        visualEffectView.wantsLayer = true
-        visualEffectView.layer?.cornerRadius = CascadeMetrics.panelCornerRadius
-        visualEffectView.layer?.cornerCurve = .continuous
-        visualEffectView.layer?.masksToBounds = true
-        cardView.addSubview(visualEffectView)
-
-        darkTintLayer.backgroundColor = CascadeMetrics.panelDarkTint.cgColor
-        darkTintLayer.cornerRadius = CascadeMetrics.panelCornerRadius
-        darkTintLayer.cornerCurve = .continuous
-        visualEffectView.layer?.addSublayer(darkTintLayer)
-
-        borderLayer.borderWidth = CascadeMetrics.panelBorderWidth
-        borderLayer.borderColor = CascadeMetrics.panelSpecularBorder.cgColor
-        borderLayer.cornerRadius = CascadeMetrics.panelCornerRadius
-        borderLayer.cornerCurve = .continuous
-        borderLayer.backgroundColor = NSColor.clear.cgColor
-        visualEffectView.layer?.addSublayer(borderLayer)
+        cardView.addSubview(glassSurface)
 
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -139,7 +122,7 @@ public final class CascadePanel: NSPanel {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.documentView = documentView
-        cardView.addSubview(scrollView)
+        glassSurface.contentContainer.addSubview(scrollView)
 
         documentView.wantsLayer = true
         documentView.addSubview(dropSlotView)
@@ -255,15 +238,11 @@ public final class CascadePanel: NSPanel {
             width: targetCardFrame.width,
             height: targetCardFrame.height
         )
-        visualEffectView.frame = cardView.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        darkTintLayer.frame = visualEffectView.bounds
-        borderLayer.frame = visualEffectView.bounds
-        CATransaction.commit()
+        glassSurface.frame = cardView.bounds
+        glassSurface.layoutSubtreeIfNeeded()
 
         let pad = CascadeMetrics.panelInnerPadding
-        scrollView.frame = cardView.bounds.insetBy(dx: pad, dy: pad)
+        scrollView.frame = glassSurface.contentContainer.bounds.insetBy(dx: pad, dy: pad)
     }
 
     private func layoutContent(slotExpanded: Bool) {

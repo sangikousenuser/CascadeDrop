@@ -17,7 +17,7 @@ public final class DropSlotView: NSView {
     private let contentContainer = FlippedView()
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
-    private let nowLabel = NSTextField(labelWithString: "Now")
+    private let nowLabel = NSTextField(labelWithString: L10n.string("slot.now"))
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

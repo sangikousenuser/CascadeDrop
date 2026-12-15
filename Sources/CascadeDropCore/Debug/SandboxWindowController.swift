@@ -190,7 +190,7 @@ private final class SandboxDesktopView: NSView {
                 DispatchQueue.main.async {
                     let relPath = destination.path.replacingOccurrences(of: "/mock/Desktop/", with: "")
                     let names = moved.map(\.lastPathComponent).joined(separator: ", ")
-                    self?.statusLabel.stringValue = "移動完了: \(names)  →  \(relPath)"
+                    self?.statusLabel.stringValue = L10n.format("sandbox.moved", names, relPath)
                     self?.fileIcon.isHidden = true
                 }
                 completion(.success(moved))
@@ -199,9 +199,9 @@ private final class SandboxDesktopView: NSView {
     }()
 
     private let gradientLayer = CAGradientLayer()
-    private let hintLabel = NSTextField(labelWithString: "「Invoice December.pdf」をドラッグして「Clients」フォルダ上でホバー → Juniper Studio → 2026 → Invoices へドロップ（Escでキャンセル）")
-    private let statusLabel = NSTextField(labelWithString: "待機中（モック階層・実ファイル変更なし）")
-    private let resetButton = NSButton(title: "リセット", target: nil, action: nil)
+    private let hintLabel = NSTextField(labelWithString: L10n.string("sandbox.hint"))
+    private let statusLabel = NSTextField(labelWithString: L10n.string("sandbox.idle"))
+    private let resetButton = NSButton(title: L10n.string("sandbox.reset"), target: nil, action: nil)
 
     private var fileIcon: MockDesktopIconView!
     private var folderIcons: [MockDesktopIconView] = []
@@ -301,7 +301,7 @@ private final class SandboxDesktopView: NSView {
         for folder in folderIcons {
             folder.setHighlighted(false)
         }
-        statusLabel.stringValue = "リセット完了 — Invoice December.pdf を Clients へドラッグしてください"
+        statusLabel.stringValue = L10n.string("sandbox.resetDone")
     }
 
     // MARK: - Mouse Drag Simulation
@@ -323,7 +323,7 @@ private final class SandboxDesktopView: NSView {
 
         let screenPt = NSEvent.mouseLocation
         coordinator.beginDragSession(draggedURLs: [fileIcon.itemURL], cursorLocation: screenPt)
-        statusLabel.stringValue = "ドラッグ中: Invoice December.pdf"
+        statusLabel.stringValue = L10n.string("sandbox.dragging")
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -360,11 +360,11 @@ private final class SandboxDesktopView: NSView {
 
         if cancelled {
             coordinator.cancelSession()
-            statusLabel.stringValue = "キャンセルしました (Esc)"
+            statusLabel.stringValue = L10n.string("sandbox.cancelledEsc")
         } else {
             let dropped = coordinator.completeDrop(at: NSEvent.mouseLocation)
             if !dropped {
-                statusLabel.stringValue = "パネル外ドロップのためキャンセルしました"
+                statusLabel.stringValue = L10n.string("sandbox.cancelledOutside")
             }
         }
     }

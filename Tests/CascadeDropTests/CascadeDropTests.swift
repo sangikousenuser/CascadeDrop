@@ -245,4 +245,37 @@ final class CascadeDropTests: XCTestCase {
         XCTAssertTrue(OnboardingState.consumePendingWelcomeAfterSetup(defaults: defaults))
         XCTAssertFalse(OnboardingState.consumePendingWelcomeAfterSetup(defaults: defaults))
     }
+
+    func testLocalizationLanguageDetectionAndTranslations() {
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["ja-JP", "en-US"]), .ja)
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["en-US"]), .en)
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["zh-Hant-TW"]), .zhHant)
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["zh-Hans-CN"]), .zhHans)
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["ko-KR"]), .ko)
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["de-DE"]), .de)
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["fr-FR"]), .fr)
+        XCTAssertEqual(AppLanguage.detect(preferredLanguages: ["es-ES"]), .es)
+
+        for lang in AppLanguage.allCases {
+            XCTAssertFalse(L10n.string("welcome.title", language: lang).isEmpty)
+            XCTAssertFalse(L10n.string("menu.quit", language: lang).isEmpty)
+            XCTAssertFalse(L10n.string("onboarding.accessibility", language: lang).isEmpty)
+            XCTAssertNotEqual(L10n.string("welcome.title", language: lang), "welcome.title")
+        }
+    }
+
+    @MainActor
+    func testLiquidGlassSurfaceInitializesForCurrentMacOS() {
+        let surface = LiquidGlassSurfaceView(
+            cornerRadius: 12,
+            tintColor: CascadeMetrics.panelDarkTint
+        )
+        surface.frame = NSRect(x: 0, y: 0, width: 220, height: 140)
+        surface.layoutSubtreeIfNeeded()
+
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
+            XCTAssertTrue(surface.isUsingLiquidGlass)
+        }
+        XCTAssertEqual(surface.contentContainer.frame.size, NSSize(width: 220, height: 140))
+    }
 }

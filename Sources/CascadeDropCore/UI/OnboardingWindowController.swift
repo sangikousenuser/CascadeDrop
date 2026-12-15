@@ -144,13 +144,9 @@ public enum OnboardingPermissionStep: Equatable, Sendable {
     public func promptText(showStepNumbers: Bool) -> String {
         switch self {
         case .accessibility:
-            return showStepNumbers
-                ? "1/2  Drag this icon into the list above"
-                : "Drag this icon into the list above"
+            return L10n.string(showStepNumbers ? "onboarding.accessibility.step" : "onboarding.accessibility")
         case .fullDiskAccess:
-            return showStepNumbers
-                ? "2/2  Drag this icon into Full Disk Access"
-                : "Drag this icon into Full Disk Access"
+            return L10n.string(showStepNumbers ? "onboarding.fullDiskAccess.step" : "onboarding.fullDiskAccess")
         }
     }
 }
@@ -164,12 +160,15 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
     var onDragEnded: (() -> Void)?
     var onRelaunchClicked: (() -> Void)?
 
-    private let visualEffect = NSVisualEffectView()
-    private let tintLayer = CALayer()
-    private let borderLayer = CALayer()
+    private let glassSurface = LiquidGlassSurfaceView(
+        cornerRadius: 22,
+        tintColor: NSColor(white: 0.22, alpha: 0.48),
+        style: .regular,
+        flipped: false
+    )
     private let iconView = NSImageView()
-    private let label = NSTextField(labelWithString: "Drag this icon into the list above")
-    private let relaunchButton = NSButton(title: "再起動", target: nil, action: nil)
+    private let label = NSTextField(labelWithString: L10n.string("onboarding.accessibility"))
+    private let relaunchButton = NSButton(title: L10n.string("onboarding.relaunch"), target: nil, action: nil)
     private let closeButton = NSButton()
     private let appIconImage: NSImage
 
@@ -186,10 +185,11 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        if !closeButton.isHidden, closeButton.frame.contains(local) {
+        let inContent = glassSurface.contentContainer.convert(local, from: self)
+        if !closeButton.isHidden, closeButton.frame.contains(inContent) {
             return closeButton
         }
-        if !relaunchButton.isHidden, relaunchButton.frame.contains(local) {
+        if !relaunchButton.isHidden, relaunchButton.frame.contains(inContent) {
             return relaunchButton
         }
         return self
@@ -216,26 +216,8 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         layer?.shadowRadius = 16
         layer?.shadowOffset = CGSize(width: 0, height: -6)
 
-        visualEffect.material = .hudWindow
-        visualEffect.blendingMode = .behindWindow
-        visualEffect.state = .active
-        visualEffect.appearance = NSAppearance(named: .darkAqua)
-        visualEffect.wantsLayer = true
-        visualEffect.layer?.cornerRadius = 22
-        visualEffect.layer?.cornerCurve = .continuous
-        visualEffect.layer?.masksToBounds = true
-        addSubview(visualEffect)
-
-        tintLayer.backgroundColor = NSColor(white: 0.26, alpha: 0.56).cgColor
-        tintLayer.cornerRadius = 22
-        tintLayer.cornerCurve = .continuous
-        visualEffect.layer?.addSublayer(tintLayer)
-
-        borderLayer.borderWidth = 0.75
-        borderLayer.borderColor = NSColor(white: 1.0, alpha: 0.22).cgColor
-        borderLayer.cornerRadius = 22
-        borderLayer.cornerCurve = .continuous
-        visualEffect.layer?.addSublayer(borderLayer)
+        addSubview(glassSurface)
+        let content = glassSurface.contentContainer
 
         iconView.image = appIconImage
         iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -244,7 +226,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         iconView.layer?.shadowOpacity = 0.25
         iconView.layer?.shadowRadius = 4
         iconView.layer?.shadowOffset = CGSize(width: 0, height: -1)
-        addSubview(iconView)
+        content.addSubview(iconView)
 
         label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         label.textColor = NSColor(white: 1.0, alpha: 0.94)
@@ -253,7 +235,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         label.isEditable = false
         label.isBezeled = false
         label.drawsBackground = false
-        addSubview(label)
+        content.addSubview(label)
 
         relaunchButton.bezelStyle = .inline
         relaunchButton.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
@@ -261,7 +243,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         relaunchButton.isHidden = true
         relaunchButton.target = self
         relaunchButton.action = #selector(handleRelaunch)
-        addSubview(relaunchButton)
+        content.addSubview(relaunchButton)
 
         let closeCfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
         let closeImg = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
@@ -272,17 +254,13 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         closeButton.contentTintColor = NSColor(white: 1.0, alpha: 0.45)
         closeButton.target = self
         closeButton.action = #selector(handleClose)
-        addSubview(closeButton)
+        content.addSubview(closeButton)
     }
 
     override func layout() {
         super.layout()
-        visualEffect.frame = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        tintLayer.frame = visualEffect.bounds
-        borderLayer.frame = visualEffect.bounds
-        CATransaction.commit()
+        glassSurface.frame = bounds
+        glassSurface.layoutSubtreeIfNeeded()
 
         let h = bounds.height
         let w = bounds.width
@@ -293,7 +271,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         let labelX: CGFloat = 66
         var rightEdge = w - 30
         if !relaunchButton.isHidden {
-            let btnW: CGFloat = 64
+            let btnW: CGFloat = max(64, ceil(relaunchButton.attributedTitle.size().width) + 18)
             let btnH: CGFloat = 24
             relaunchButton.frame = NSRect(
                 x: rightEdge - btnW,
@@ -396,9 +374,9 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
             img?.isTemplate = true
             iconView.image = img
             iconView.contentTintColor = NSColor.systemGreen
-            label.stringValue = "「Quit & Reopen」を押してください"
+            label.stringValue = L10n.string("onboarding.quitAndReopenGranted")
         } else {
-            label.stringValue = "ONにして「Quit & Reopen」を押してください"
+            label.stringValue = L10n.string("onboarding.quitAndReopen")
         }
         relaunchButton.isHidden = false
         needsLayout = true
@@ -467,9 +445,9 @@ public final class OnboardingWindowController: NSWindowController {
     private var isTransitioningStep = false
 
     private static let panelWidth: CGFloat = 408
-    private static let pillHeight: CGFloat = 68
-    private static let arrowHeight: CGFloat = 54
-    private static let totalHeight: CGFloat = 144
+    private static let pillHeight: CGFloat = 64
+    private static let arrowHeight: CGFloat = 42
+    private static let totalHeight: CGFloat = 122
 
     public init(targetURL: URL = AccessibilityTargetResolver.targetURL()) {
         self.targetURL = targetURL
@@ -505,7 +483,7 @@ public final class OnboardingWindowController: NSWindowController {
         rootView.pillView = pillView
         panel.contentView = rootView
 
-        pillView.frame = NSRect(x: 12, y: 12, width: Self.panelWidth - 24, height: Self.pillHeight)
+        pillView.frame = NSRect(x: 12, y: 10, width: Self.panelWidth - 24, height: Self.pillHeight)
         pillView.onCloseClicked = { [weak self] in
             self?.closeOnboarding()
         }
@@ -517,8 +495,8 @@ public final class OnboardingWindowController: NSWindowController {
         }
         rootView.addSubview(pillView)
 
-        // Position curly arrow rising right above the app icon on the left side of the pill
-        arrowView.frame = NSRect(x: 24, y: 12 + Self.pillHeight - 2, width: 44, height: Self.arrowHeight)
+        // Position curly arrow rising cleanly above the left icon of the pill
+        arrowView.frame = NSRect(x: 24, y: 10 + Self.pillHeight, width: 42, height: Self.arrowHeight)
         rootView.addSubview(arrowView)
     }
 
@@ -589,9 +567,11 @@ public final class OnboardingWindowController: NSWindowController {
     private func positionNearSystemSettingsOrCenter() {
         guard let window else { return }
         if let settingsRect = findSystemSettingsWindowCocoaRect() {
-            // Place floating pill near the bottom-center of the System Settings right pane
-            let x = floor(settingsRect.minX + settingsRect.width * 0.62 - Self.panelWidth * 0.5)
-            let y = floor(settingsRect.minY + 14)
+            // Place the pill cleanly BELOW the System Settings right pane so neither the pill
+            // nor the arrow overlaps the Settings list rows or bottom +/- controls.
+            // Only the tip of the upward arrow reaches gently toward the bottom edge of the list.
+            let x = floor(settingsRect.minX + settingsRect.width * 0.67 - Self.panelWidth * 0.5)
+            let y = floor(settingsRect.minY - (Self.pillHeight + 14))
             let clamped = clampToMainScreen(origin: CGPoint(x: x, y: y))
             window.setFrameOrigin(clamped)
             return
@@ -599,7 +579,7 @@ public final class OnboardingWindowController: NSWindowController {
 
         let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         let x = floor(visible.midX - Self.panelWidth * 0.5)
-        let y = floor(visible.minY + visible.height * 0.16)
+        let y = floor(visible.minY + visible.height * 0.14)
         window.setFrameOrigin(CGPoint(x: x, y: y))
     }
 
@@ -677,7 +657,7 @@ public final class OnboardingWindowController: NSWindowController {
             if !FinderAXInspector.hasFullDiskAccess {
                 isTransitioningStep = true
                 arrowView.isHidden = true
-                pillView.showGrantedState(message: "Accessibility granted! Next: Full Disk Access")
+                pillView.showGrantedState(message: L10n.string("onboarding.accessibilityGrantedNext"))
 
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) { [weak self] in
                     guard let self else { return }
@@ -691,7 +671,7 @@ public final class OnboardingWindowController: NSWindowController {
                     }
                 }
             } else {
-                completeOnboardingWithMessage("All permissions granted!")
+                completeOnboardingWithMessage(L10n.string("onboarding.allGranted"))
             }
 
         case .fullDiskAccess:

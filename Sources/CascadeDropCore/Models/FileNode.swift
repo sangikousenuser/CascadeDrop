@@ -60,8 +60,13 @@ public final class ShortDateFormatter {
 
     private init() {
         let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "d MMM"
+        let lang = L10n.currentLanguage
+        df.locale = L10n.currentLocale
+        if lang == .en {
+            df.dateFormat = "d MMM"
+        } else {
+            df.setLocalizedDateFormatFromTemplate("dMMM")
+        }
         self.formatter = df
     }
 

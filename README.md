@@ -7,7 +7,9 @@ Built with **Pure AppKit + Core Animation**, **zero external dependencies**, and
 ## Features
 
 - **Zero External Dependencies**: Uses only Apple system frameworks (`AppKit`, `CoreGraphics`, `ApplicationServices`, `UniformTypeIdentifiers`, `QuartzCore`).
-- **Pure AppKit + Core Animation (No SwiftUI)**: All panels, rows, drop slots, and 120Hz ProMotion spring animations are built with `NSPanel`, `NSVisualEffectView`, `NSView`, `CALayer`, and `CASpringAnimation`.
+- **Pure AppKit + Core Animation (No SwiftUI)**: All panels, rows, drop slots, and 120Hz ProMotion spring animations are built with `NSPanel`, `NSGlassEffectView` / `NSVisualEffectView`, `NSView`, `CALayer`, and `CASpringAnimation`.
+- **Native Liquid Glass (macOS 26+)**: Automatically uses `NSGlassEffectView` on macOS 26+ while seamlessly falling back to dark glassmorphism (`NSVisualEffectView`) on macOS 14–15.
+- **Multi-Language Localization**: Automatically follows macOS system language across 8 languages (`English`, `日本語`, `简体中文`, `繁體中文`, `한국어`, `Deutsch`, `Français`, `Español`).
 - **0.0% Idle CPU**: Completely event-driven via `.leftMouseDragged` + `NSPasteboard(name: .drag).changeCount` with `~100ms` settle debouncing before querying `AXUIElementCopyElementAtPosition`. Zero background polling when idle.
 - **Pooled Panels & Cached Icons**: Reuses up to 6 `CascadePanel` instances and caches `16×16pt` row icons by `UTType`.
 - **Smart Positioning & Safe Triangle**: Auto-expands left or right based on screen space, aligns child panels to the parent row, and protects diagonal cursor movement between parent and child panels.

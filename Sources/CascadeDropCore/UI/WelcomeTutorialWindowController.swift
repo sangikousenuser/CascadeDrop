@@ -20,20 +20,24 @@ public enum OnboardingState {
     }
 }
 
-/// Lightweight Pure AppKit "Ready to use!" quick tutorial window shown once right after
+/// Lightweight Pure AppKit "You're All Set!" quick tutorial window shown once right after
 /// Accessibility + Full Disk Access setup (including after macOS "Quit & Reopen").
-/// Uses zero timers and releases all resources when closed (0.0% idle CPU).
+/// Uses Liquid Glass on macOS 26+ (falling back to dark glassmorphism on macOS 14–15),
+/// zero timers, and releases all resources when closed (0.0% idle CPU).
 @MainActor
 public final class WelcomeTutorialWindowController: NSWindowController, NSWindowDelegate {
     public var onClose: (() -> Void)?
 
-    private let rootView = FlippedView()
-    private let visualEffectView = NSVisualEffectView()
-    private let tintLayer = CALayer()
-    private let startButton = NSButton(title: "使い始める", target: nil, action: nil)
+    private let glassSurface = LiquidGlassSurfaceView(
+        cornerRadius: 14,
+        tintColor: NSColor(white: 0.10, alpha: 0.44),
+        style: .regular,
+        flipped: true
+    )
+    private let startButton = NSButton(title: L10n.string("welcome.startButton"), target: nil, action: nil)
 
     public init() {
-        let rect = NSRect(x: 0, y: 0, width: 452, height: 404)
+        let rect = NSRect(x: 0, y: 0, width: 460, height: 410)
         let window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -70,21 +74,11 @@ public final class WelcomeTutorialWindowController: NSWindowController, NSWindow
     }
 
     private func setupUI(in rect: NSRect) {
-        rootView.frame = rect
-        rootView.wantsLayer = true
-        window?.contentView = rootView
+        glassSurface.frame = rect
+        window?.contentView = glassSurface
+        glassSurface.layoutSubtreeIfNeeded()
 
-        visualEffectView.frame = rect
-        visualEffectView.material = .hudWindow
-        visualEffectView.blendingMode = .behindWindow
-        visualEffectView.state = .active
-        visualEffectView.appearance = NSAppearance(named: .darkAqua)
-        visualEffectView.wantsLayer = true
-        rootView.addSubview(visualEffectView)
-
-        tintLayer.frame = rect
-        tintLayer.backgroundColor = NSColor(white: 0.10, alpha: 0.48).cgColor
-        visualEffectView.layer?.addSublayer(tintLayer)
+        let content = glassSurface.contentContainer
 
         // Header badge + title
         let badge = NSView(frame: NSRect(x: 24, y: 30, width: 42, height: 42))
@@ -94,7 +88,7 @@ public final class WelcomeTutorialWindowController: NSWindowController, NSWindow
         badge.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.20).cgColor
         badge.layer?.borderWidth = 1.0
         badge.layer?.borderColor = NSColor.systemGreen.withAlphaComponent(0.45).cgColor
-        rootView.addSubview(badge)
+        content.addSubview(badge)
 
         let checkCfg = NSImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
         let checkImg = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
@@ -105,53 +99,53 @@ public final class WelcomeTutorialWindowController: NSWindowController, NSWindow
         checkView.contentTintColor = NSColor.systemGreen
         badge.addSubview(checkView)
 
-        let titleLabel = NSTextField(labelWithString: "使う準備が整いました！")
+        let titleLabel = NSTextField(labelWithString: L10n.string("welcome.title"))
         titleLabel.font = NSFont.systemFont(ofSize: 18, weight: .semibold)
         titleLabel.textColor = NSColor(white: 1.0, alpha: 0.96)
         titleLabel.frame = NSRect(x: 78, y: 29, width: rect.width - 102, height: 24)
-        rootView.addSubview(titleLabel)
+        content.addSubview(titleLabel)
 
-        let subtitleLabel = NSTextField(labelWithString: "CascadeDrop はメニューバーに常駐しています。3ステップですぐに使えます。")
+        let subtitleLabel = NSTextField(labelWithString: L10n.string("welcome.subtitle"))
         subtitleLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        subtitleLabel.textColor = NSColor(white: 1.0, alpha: 0.66)
+        subtitleLabel.textColor = NSColor(white: 1.0, alpha: 0.68)
         subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.maximumNumberOfLines = 2
-        subtitleLabel.frame = NSRect(x: 78, y: 54, width: rect.width - 102, height: 30)
-        rootView.addSubview(subtitleLabel)
+        subtitleLabel.frame = NSRect(x: 78, y: 54, width: rect.width - 102, height: 32)
+        content.addSubview(subtitleLabel)
 
         // 3 Mini Tutorial Cards
         let steps: [(symbol: String, tint: NSColor, title: String, desc: String)] = [
             (
                 "cursorarrow.motionlines",
                 NSColor.controlAccentColor,
-                "1. ファイルをフォルダ上でホバー",
-                "デスクトップや Finder のファイルをドラッグしたままフォルダ上で一瞬止めると、半透明の階層メニューが開きます。"
+                L10n.string("welcome.step1.title"),
+                L10n.string("welcome.step1.desc")
             ),
             (
                 "folder.fill.badge.plus",
                 NSColor(red: 0.35, green: 0.72, blue: 1.0, alpha: 1.0),
-                "2. サブフォルダを辿ってドロップ",
-                "フォルダ行にカーソルを合わせるだけで深い階層へ連続展開。最上部の青い枠にドロップすると実ファイルが移動します。"
+                L10n.string("welcome.step2.title"),
+                L10n.string("welcome.step2.desc")
             ),
             (
                 "checkmark.shield.fill",
                 NSColor.systemGreen,
-                "3. 上書き防止＆いつでもキャンセル",
-                "同名ファイルは連番リネームで安全に移動。Esc キーまたはパネル外でのドロップでいつでもキャンセルできます。"
+                L10n.string("welcome.step3.title"),
+                L10n.string("welcome.step3.desc")
             )
         ]
 
         var y: CGFloat = 100
         for step in steps {
             let card = makeStepCard(
-                frame: NSRect(x: 24, y: y, width: rect.width - 48, height: 74),
+                frame: NSRect(x: 24, y: y, width: rect.width - 48, height: 76),
                 symbolName: step.symbol,
                 tint: step.tint,
                 title: step.title,
                 description: step.desc
             )
-            rootView.addSubview(card)
-            y += 84
+            content.addSubview(card)
+            y += 86
         }
 
         // Primary CTA button
@@ -159,8 +153,9 @@ public final class WelcomeTutorialWindowController: NSWindowController, NSWindow
         startButton.keyEquivalent = "\r"
         startButton.target = self
         startButton.action = #selector(handleStart)
-        startButton.frame = NSRect(x: rect.width - 138, y: rect.height - 46, width: 114, height: 28)
-        rootView.addSubview(startButton)
+        let btnW = max(118, ceil(startButton.attributedTitle.size().width) + 32)
+        startButton.frame = NSRect(x: rect.width - btnW - 24, y: rect.height - 44, width: btnW, height: 28)
+        content.addSubview(startButton)
     }
 
     private func makeStepCard(
@@ -178,7 +173,7 @@ public final class WelcomeTutorialWindowController: NSWindowController, NSWindow
         card.layer?.borderWidth = 0.75
         card.layer?.borderColor = NSColor(white: 1.0, alpha: 0.12).cgColor
 
-        let iconBG = NSView(frame: NSRect(x: 12, y: 19, width: 36, height: 36))
+        let iconBG = NSView(frame: NSRect(x: 12, y: 20, width: 36, height: 36))
         iconBG.wantsLayer = true
         iconBG.layer?.cornerRadius = 9
         iconBG.layer?.cornerCurve = .continuous
@@ -205,7 +200,7 @@ public final class WelcomeTutorialWindowController: NSWindowController, NSWindow
         descField.textColor = NSColor(white: 1.0, alpha: 0.65)
         descField.lineBreakMode = .byWordWrapping
         descField.maximumNumberOfLines = 2
-        descField.frame = NSRect(x: 58, y: 31, width: frame.width - 70, height: 34)
+        descField.frame = NSRect(x: 58, y: 31, width: frame.width - 70, height: 36)
         card.addSubview(descField)
 
         return card
