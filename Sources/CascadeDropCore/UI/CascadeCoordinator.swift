@@ -512,7 +512,6 @@ public final class CascadeCoordinator: CascadePanelDropDelegate {
                 guard let self, self.sessionToken == token, self.isSessionActive, !self.isCompletingDrop else { return }
                 guard parentPanel.depth < self.openPanels.count,
                       self.openPanels[parentPanel.depth] === parentPanel else { return }
-                guard let parentRowRect = parentPanel.rowFrameInScreen(at: rowIndex) else { return }
 
                 let nodes = (try? result.get()) ?? []
                 self.cancelChildCloseGraceTimer()
