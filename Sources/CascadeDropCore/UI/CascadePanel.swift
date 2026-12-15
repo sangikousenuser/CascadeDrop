@@ -255,7 +255,7 @@ public final class CascadePanel: NSPanel {
 
         documentView.frame = NSRect(x: 0, y: 0, width: innerWidth, height: max(totalDocHeight, scrollView.bounds.height))
         dropSlotView.frame = NSRect(x: 0, y: 0, width: innerWidth, height: rowH)
-        rowsContainerView.frame = NSRect(x: 0, y: 0, width: innerWidth, height: rowsHeight)
+        rowsContainerView.frame = NSRect(x: 0, y: slotExtra, width: innerWidth, height: rowsHeight)
 
         for (idx, row) in activeRows.enumerated() {
             row.frame = NSRect(x: 0, y: CGFloat(idx) * rowH, width: innerWidth, height: rowH)
@@ -396,13 +396,10 @@ public final class CascadePanel: NSPanel {
     public func rowIndex(at screenPoint: CGPoint) -> Int? {
         guard cardFrame.contains(screenPoint) else { return nil }
         let windowPoint = convertPoint(fromScreen: screenPoint)
-        let docPoint = documentView.convert(windowPoint, from: nil)
+        let rowsPoint = rowsContainerView.convert(windowPoint, from: nil)
+        guard rowsPoint.y >= 0, rowsPoint.y < rowsContainerView.bounds.height else { return nil }
 
-        let yOffset: CGFloat = isDropSlotOpen ? CascadeMetrics.rowHeight : 0
-        let adjustedY = docPoint.y - yOffset
-        guard adjustedY >= 0 else { return nil }
-
-        let idx = Int(floor(adjustedY / CascadeMetrics.rowHeight))
+        let idx = Int(floor(rowsPoint.y / CascadeMetrics.rowHeight))
         guard idx >= 0 && idx < activeRows.count else { return nil }
         return idx
     }
@@ -417,11 +414,7 @@ public final class CascadePanel: NSPanel {
     public func rowFrameInScreen(at index: Int) -> CGRect? {
         guard index >= 0 && index < activeRows.count else { return nil }
         let row = activeRows[index]
-        var rectInDoc = row.frame
-        if isDropSlotOpen {
-            rectInDoc.origin.y += CascadeMetrics.rowHeight
-        }
-        let rectInWindow = documentView.convert(rectInDoc, to: nil)
+        let rectInWindow = row.convert(row.bounds, to: nil)
         return convertToScreen(rectInWindow)
     }
 
@@ -432,7 +425,6 @@ public final class CascadePanel: NSPanel {
         isDropSlotOpen = open
 
         let rowH = CascadeMetrics.rowHeight
-        let targetTranslationY: CGFloat = open ? rowH : 0
 
         // Expand panel downward (keeping maxY fixed) when slot opens if we're below maxAllowedHeight.
         let targetHeight: CGFloat = open
@@ -450,6 +442,7 @@ public final class CascadePanel: NSPanel {
             }
             applyWindowAndCardFrames(nextCardFrame)
         }
+        // Position rowsContainerView at its true layout y (28pt when open, 0pt when closed)
         layoutContent(slotExpanded: open)
 
         if open {
@@ -459,29 +452,23 @@ public final class CascadePanel: NSPanel {
         }
 
         guard let rowsLayer = rowsContainerView.layer else { return }
-        let targetTransform = CATransform3DMakeTranslation(0, targetTranslationY, 0)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rowsLayer.removeAllAnimations()
+        rowsLayer.transform = CATransform3DIdentity
+        CATransaction.commit()
 
         if animated {
-            let currentY = rowsLayer.presentation()?.transform.m42 ?? rowsLayer.transform.m42
+            // Animate from old visual offset into identity (0) using GPU spring physics
+            let startOffsetY: CGFloat = open ? -rowH : rowH
             let spring = CASpringAnimation(keyPath: "transform.translation.y")
-            spring.fromValue = currentY
-            spring.toValue = targetTranslationY
+            spring.fromValue = startOffsetY
+            spring.toValue = 0.0
             spring.mass = CascadeMetrics.slotSpringMass
             spring.stiffness = CascadeMetrics.slotSpringStiffness
             spring.damping = CascadeMetrics.slotSpringDamping
             spring.duration = spring.settlingDuration
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            rowsLayer.transform = targetTransform
-            CATransaction.commit()
             rowsLayer.add(spring, forKey: "dropSlotShiftY")
-        } else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            rowsLayer.removeAllAnimations()
-            rowsLayer.transform = targetTransform
-            CATransaction.commit()
         }
     }
 

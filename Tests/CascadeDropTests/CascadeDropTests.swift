@@ -278,4 +278,26 @@ final class CascadeDropTests: XCTestCase {
         }
         XCTAssertEqual(surface.contentContainer.frame.size, NSSize(width: 220, height: 140))
     }
+
+    func testOnboardingPositionerAdaptsWithoutOverlappingSettingsRows() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // Plenty of space to the right -> place on right with arrow pointing left
+        let leftSettings = CGRect(x: 60, y: 80, width: 720, height: 760)
+        let rightPlace = OnboardingPositioner.placement(settingsRect: leftSettings, visibleFrame: screen)
+        XCTAssertEqual(rightPlace.arrowMode, .pointLeft)
+        XCTAssertTrue(screen.contains(rightPlace.windowFrame))
+
+        // Tall and wide settings filling horizontal space -> place at top with side-down arrow
+        let fullSettings = CGRect(x: 100, y: 20, width: 1240, height: 840)
+        let topPlace = OnboardingPositioner.placement(settingsRect: fullSettings, visibleFrame: screen)
+        XCTAssertEqual(topPlace.arrowMode, .sideCurveDown)
+        XCTAssertTrue(screen.contains(topPlace.windowFrame))
+
+        // Settings pushed to right edge -> place on left with arrow pointing right
+        let rightSettings = CGRect(x: 680, y: 80, width: 720, height: 760)
+        let leftPlace = OnboardingPositioner.placement(settingsRect: rightSettings, visibleFrame: screen)
+        XCTAssertEqual(leftPlace.arrowMode, .pointRight)
+        XCTAssertTrue(screen.contains(leftPlace.windowFrame))
+    }
 }

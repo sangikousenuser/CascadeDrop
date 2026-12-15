@@ -53,11 +53,14 @@ fi
 mkdir -p "$INSTALL_DIR"
 APP_PATH="$INSTALL_DIR/CascadeDrop.app"
 rm -rf "$APP_PATH"
-mkdir -p "$APP_PATH/Contents/MacOS"
+mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_PATH/Contents/MacOS/CascadeDrop"
 chmod +x "$APP_PATH/Contents/MacOS/CascadeDrop"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
+if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
+    cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_PATH/Contents/Resources/AppIcon.icns"
+fi
 
 # Ad-hoc local bundle seal (no Apple Developer certificate required).
 codesign --force --deep --sign - --identifier com.cascadedrop.app "$APP_PATH"

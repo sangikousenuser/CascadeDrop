@@ -89,6 +89,8 @@ public enum AppBundleBuilder {
         </array>
         <key>CFBundleExecutable</key>
         <string>CascadeDrop</string>
+        <key>CFBundleIconFile</key>
+        <string>AppIcon</string>
         <key>CFBundleIdentifier</key>
         <string>com.cascadedrop.app</string>
         <key>CFBundleInfoDictionaryVersion</key>

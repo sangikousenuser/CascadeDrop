@@ -57,7 +57,7 @@ public enum CascadeMetrics {
     public static let dateFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     public static let emptyFont = NSFont.systemFont(ofSize: 12, weight: .regular)
 
-    public static let panelDarkTint = NSColor(white: 0.12, alpha: 0.42)
+    public static let panelDarkTint = NSColor(white: 0.08, alpha: 0.62)
     public static let panelSpecularBorder = NSColor(white: 1.0, alpha: 0.16)
     public static let ancestorHighlightColor = NSColor(white: 1.0, alpha: 0.15)
     public static let normalTitleColor = NSColor(white: 1.0, alpha: 0.92)

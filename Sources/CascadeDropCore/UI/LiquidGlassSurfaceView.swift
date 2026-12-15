@@ -92,6 +92,13 @@ public final class LiquidGlassSurfaceView: NSView {
     }
 
     private func configureNativeLiquidGlassIfAvailable() -> Bool {
+        // Subtle dark readability veil inside glass so white text stays crisp even over pure white windows,
+        // while preserving full Liquid Glass edge refraction.
+        contentContainer.layer?.backgroundColor = NSColor(white: 0.06, alpha: 0.22).cgColor
+        contentContainer.layer?.cornerRadius = cornerRadius
+        contentContainer.layer?.cornerCurve = .continuous
+        contentContainer.layer?.masksToBounds = true
+
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: .zero)

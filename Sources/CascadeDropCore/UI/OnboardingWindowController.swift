@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 /// Resolves the `.app` bundle or Mach-O executable URL to drag into
-/// macOS System Settings > Privacy & Security > Accessibility.
+/// macOS System Settings > Privacy & Security > Accessibility / Full Disk Access.
 public enum AccessibilityTargetResolver {
     public static func targetURL(
         bundleURL: URL = Bundle.main.bundleURL,
@@ -22,9 +22,43 @@ public enum AccessibilityTargetResolver {
     }
 }
 
-/// Renders a crisp rounded-square CascadeDrop icon (used both in the pill and as the drag image).
+/// Returns the bundled `AppIcon.icns` when available, falling back to a programmatic CascadeDrop icon.
 @MainActor
-private func renderCascadeDropAppIcon(size: CGFloat = 44) -> NSImage {
+private func resolvedCascadeDropAppIcon(for targetURL: URL, size: CGFloat = 44) -> NSImage {
+    if targetURL.pathExtension.lowercased() == "app" {
+        let icnsURL = targetURL
+            .appendingPathComponent("Contents/Resources/AppIcon.icns")
+        if let loaded = NSImage(contentsOf: icnsURL) {
+            let resized = NSImage(size: NSSize(width: size, height: size))
+            resized.lockFocus()
+            NSGraphicsContext.current?.imageInterpolation = .high
+            loaded.draw(
+                in: NSRect(x: 0, y: 0, width: size, height: size),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1.0
+            )
+            resized.unlockFocus()
+            return resized
+        }
+    }
+
+    if let bundledIcon = NSImage(named: NSImage.applicationIconName),
+       Bundle.main.bundleURL.pathExtension.lowercased() == "app",
+       Bundle.main.path(forResource: "AppIcon", ofType: "icns") != nil {
+        let resized = NSImage(size: NSSize(width: size, height: size))
+        resized.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        bundledIcon.draw(
+            in: NSRect(x: 0, y: 0, width: size, height: size),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1.0
+        )
+        resized.unlockFocus()
+        return resized
+    }
+
     let image = NSImage(size: NSSize(width: size, height: size))
     image.lockFocus()
 
@@ -62,9 +96,164 @@ private func renderCascadeDropAppIcon(size: CGFloat = 44) -> NSImage {
     return image
 }
 
-/// Curly upward-pointing blue arrow matching the minimal macOS permission prompt style.
+public enum OnboardingArrowMode: Equatable, Sendable {
+    /// Pill sits to the right of System Settings; arrow curves leftward from the pill's left edge.
+    case pointLeft
+    /// Pill sits to the left of System Settings; arrow curves rightward from the pill's right edge.
+    case pointRight
+    /// Pill sits above or in the top header of System Settings; arrow emerges from the left side and curves downward into the list.
+    case sideCurveDown
+    /// Pill sits cleanly below System Settings; arrow curves upward into the list.
+    case pointUp
+}
+
+public struct OnboardingPlacementResult: Equatable, Sendable {
+    public let windowFrame: CGRect
+    public let pillFrameInWindow: CGRect
+    public let arrowFrameInWindow: CGRect
+    public let arrowMode: OnboardingArrowMode
+}
+
+/// Computes non-overlapping placement for the floating permission pill + directional arrow
+/// relative to macOS System Settings.
+public enum OnboardingPositioner {
+    public static let pillWidth: CGFloat = 384
+    public static let pillHeight: CGFloat = 64
+    public static let outerMargin: CGFloat = 12
+    public static let horizontalArrowWidth: CGFloat = 54
+    public static let verticalArrowHeight: CGFloat = 44
+
+    public static func placement(
+        settingsRect: CGRect?,
+        visibleFrame: CGRect
+    ) -> OnboardingPlacementResult {
+        guard let settings = settingsRect else {
+            return makeBottomCenteredFallback(visibleFrame: visibleFrame)
+        }
+
+        let spaceRight = visibleFrame.maxX - settings.maxX
+        let spaceLeft = settings.minX - visibleFrame.minX
+        let spaceAbove = visibleFrame.maxY - settings.maxY
+        let spaceBelow = settings.minY - visibleFrame.minY
+
+        let sideTotalW = outerMargin * 2 + horizontalArrowWidth + pillWidth
+        let sideTotalH = outerMargin * 2 + pillHeight
+
+        // 1. Prefer placing cleanly to the RIGHT of System Settings (arrow points left from pill's left side)
+        if spaceRight >= sideTotalW + 6 {
+            let x = min(settings.maxX + 2, visibleFrame.maxX - sideTotalW - 4)
+            let idealY = settings.maxY - 210
+            let y = clampY(idealY, height: sideTotalH, in: visibleFrame)
+            let pillFrame = CGRect(x: outerMargin + horizontalArrowWidth, y: outerMargin, width: pillWidth, height: pillHeight)
+            let arrowFrame = CGRect(x: outerMargin, y: outerMargin + 8, width: horizontalArrowWidth + 2, height: pillHeight - 16)
+            return OnboardingPlacementResult(
+                windowFrame: CGRect(x: floor(x), y: floor(y), width: sideTotalW, height: sideTotalH),
+                pillFrameInWindow: pillFrame,
+                arrowFrameInWindow: arrowFrame,
+                arrowMode: .pointLeft
+            )
+        }
+
+        // 2. Or cleanly to the LEFT of System Settings (arrow points right from pill's right side)
+        if spaceLeft >= sideTotalW + 6 {
+            let x = max(visibleFrame.minX + 4, settings.minX - sideTotalW - 2)
+            let idealY = settings.maxY - 210
+            let y = clampY(idealY, height: sideTotalH, in: visibleFrame)
+            let pillFrame = CGRect(x: outerMargin, y: outerMargin, width: pillWidth, height: pillHeight)
+            let arrowFrame = CGRect(x: outerMargin + pillWidth - 2, y: outerMargin + 8, width: horizontalArrowWidth + 2, height: pillHeight - 16)
+            return OnboardingPlacementResult(
+                windowFrame: CGRect(x: floor(x), y: floor(y), width: sideTotalW, height: sideTotalH),
+                pillFrameInWindow: pillFrame,
+                arrowFrameInWindow: arrowFrame,
+                arrowMode: .pointRight
+            )
+        }
+
+        // 3. Cleanly BELOW System Settings if there is ample vertical room so the arrow never covers list rows
+        let verticalTotalW = outerMargin * 2 + pillWidth
+        let verticalTotalH = outerMargin * 2 + pillHeight + verticalArrowHeight
+        if spaceBelow >= pillHeight + 36 {
+            let idealX = settings.minX + settings.width * 0.65 - verticalTotalW * 0.5
+            let x = clampX(idealX, width: verticalTotalW, in: visibleFrame)
+            let y = max(visibleFrame.minY + 4, settings.minY - (outerMargin + pillHeight + 10))
+            let pillFrame = CGRect(x: outerMargin, y: outerMargin, width: pillWidth, height: pillHeight)
+            let arrowFrame = CGRect(x: outerMargin + 16, y: outerMargin + pillHeight, width: 44, height: verticalArrowHeight)
+            return OnboardingPlacementResult(
+                windowFrame: CGRect(x: floor(x), y: floor(y), width: verticalTotalW, height: verticalTotalH),
+                pillFrameInWindow: pillFrame,
+                arrowFrameInWindow: arrowFrame,
+                arrowMode: .pointUp
+            )
+        }
+
+        // 4. Otherwise place at the TOP (above Settings if space allows, or neatly in the top header area)
+        //    with the blue arrow curving out horizontally from the LEFT side of the pill downward into the list!
+        let topTotalW = outerMargin * 2 + horizontalArrowWidth + pillWidth
+        let topTotalH = outerMargin * 2 + pillHeight + 34
+        let idealX = settings.maxX - topTotalW - 14
+        let x = clampX(idealX, width: topTotalW, in: visibleFrame)
+
+        let idealY: CGFloat
+        if spaceAbove >= pillHeight + 18 {
+            // Float just above the top edge of System Settings
+            idealY = settings.maxY - 30
+        } else {
+            // Sit cleanly over the top header bar of System Settings (well above the app list)
+            idealY = settings.maxY - topTotalH - 4
+        }
+        let y = clampY(idealY, height: topTotalH, in: visibleFrame)
+
+        let pillFrame = CGRect(
+            x: outerMargin + horizontalArrowWidth,
+            y: outerMargin + 34,
+            width: pillWidth,
+            height: pillHeight
+        )
+        let arrowFrame = CGRect(
+            x: outerMargin,
+            y: outerMargin,
+            width: horizontalArrowWidth + 2,
+            height: pillHeight + 18
+        )
+        return OnboardingPlacementResult(
+            windowFrame: CGRect(x: floor(x), y: floor(y), width: topTotalW, height: topTotalH),
+            pillFrameInWindow: pillFrame,
+            arrowFrameInWindow: arrowFrame,
+            arrowMode: .sideCurveDown
+        )
+    }
+
+    private static func makeBottomCenteredFallback(visibleFrame: CGRect) -> OnboardingPlacementResult {
+        let totalW = outerMargin * 2 + pillWidth
+        let totalH = outerMargin * 2 + pillHeight + verticalArrowHeight
+        let x = floor(visibleFrame.midX - totalW * 0.5)
+        let y = floor(visibleFrame.minY + visibleFrame.height * 0.14)
+        let pillFrame = CGRect(x: outerMargin, y: outerMargin, width: pillWidth, height: pillHeight)
+        let arrowFrame = CGRect(x: outerMargin + 16, y: outerMargin + pillHeight, width: 44, height: verticalArrowHeight)
+        return OnboardingPlacementResult(
+            windowFrame: CGRect(x: x, y: y, width: totalW, height: totalH),
+            pillFrameInWindow: pillFrame,
+            arrowFrameInWindow: arrowFrame,
+            arrowMode: .pointUp
+        )
+    }
+
+    private static func clampX(_ x: CGFloat, width: CGFloat, in frame: CGRect) -> CGFloat {
+        min(max(x, frame.minX + 8), frame.maxX - width - 8)
+    }
+
+    private static func clampY(_ y: CGFloat, height: CGFloat, in frame: CGRect) -> CGFloat {
+        min(max(y, frame.minY + 8), frame.maxY - height - 8)
+    }
+}
+
+/// Curly blue directional arrow that adapts its curve to the pill's placement around System Settings.
 @MainActor
 private final class CurlyArrowView: NSView {
+    var mode: OnboardingArrowMode = .pointLeft {
+        didSet { needsLayout = true }
+    }
+
     private let shaftLayer = CAShapeLayer()
     private let headLayer = CAShapeLayer()
 
@@ -93,37 +282,104 @@ private final class CurlyArrowView: NSView {
 
     override func layout() {
         super.layout()
-        // AppKit non-flipped coordinates (origin at bottom-left)
         let w = bounds.width
         let h = bounds.height
-        let cx = w * 0.5
-
-        // Graceful upward loop-de-loop curve from bottom toward top
         let shaft = CGMutablePath()
-        shaft.move(to: CGPoint(x: cx - 2, y: 2))
-        shaft.addCurve(
-            to: CGPoint(x: cx + 10, y: h * 0.44),
-            control1: CGPoint(x: cx - 10, y: h * 0.28),
-            control2: CGPoint(x: cx + 12, y: h * 0.24)
-        )
-        shaft.addCurve(
-            to: CGPoint(x: cx - 6, y: h * 0.48),
-            control1: CGPoint(x: cx + 8, y: h * 0.62),
-            control2: CGPoint(x: cx - 10, y: h * 0.60)
-        )
-        shaft.addCurve(
-            to: CGPoint(x: cx - 1, y: h - 6),
-            control1: CGPoint(x: cx - 4, y: h * 0.34),
-            control2: CGPoint(x: cx + 2, y: h * 0.72)
-        )
-        shaftLayer.path = shaft
-
-        // Crisp open chevron arrowhead at top
-        let tip = CGPoint(x: cx - 1, y: h - 4)
         let head = CGMutablePath()
-        head.move(to: CGPoint(x: tip.x - 7, y: tip.y - 8))
-        head.addLine(to: tip)
-        head.addLine(to: CGPoint(x: tip.x + 7, y: tip.y - 7))
+
+        switch mode {
+        case .pointLeft:
+            // Emerges from right edge (pill's left side), loops gently, points LEFT
+            let cy = h * 0.5
+            shaft.move(to: CGPoint(x: w - 2, y: cy))
+            shaft.addCurve(
+                to: CGPoint(x: w * 0.54, y: cy + 9),
+                control1: CGPoint(x: w * 0.76, y: cy - 6),
+                control2: CGPoint(x: w * 0.72, y: cy + 12)
+            )
+            shaft.addCurve(
+                to: CGPoint(x: w * 0.50, y: cy - 6),
+                control1: CGPoint(x: w * 0.40, y: cy + 6),
+                control2: CGPoint(x: w * 0.40, y: cy - 10)
+            )
+            shaft.addCurve(
+                to: CGPoint(x: 6, y: cy + 2),
+                control1: CGPoint(x: w * 0.62, y: cy - 2),
+                control2: CGPoint(x: w * 0.28, y: cy + 4)
+            )
+            let tip = CGPoint(x: 5, y: cy + 2)
+            head.move(to: CGPoint(x: tip.x + 8, y: tip.y + 7))
+            head.addLine(to: tip)
+            head.addLine(to: CGPoint(x: tip.x + 8, y: tip.y - 7))
+
+        case .pointRight:
+            // Emerges from left edge (pill's right side), loops gently, points RIGHT
+            let cy = h * 0.5
+            shaft.move(to: CGPoint(x: 2, y: cy))
+            shaft.addCurve(
+                to: CGPoint(x: w * 0.46, y: cy + 9),
+                control1: CGPoint(x: w * 0.24, y: cy - 6),
+                control2: CGPoint(x: w * 0.28, y: cy + 12)
+            )
+            shaft.addCurve(
+                to: CGPoint(x: w * 0.50, y: cy - 6),
+                control1: CGPoint(x: w * 0.60, y: cy + 6),
+                control2: CGPoint(x: w * 0.60, y: cy - 10)
+            )
+            shaft.addCurve(
+                to: CGPoint(x: w - 6, y: cy + 2),
+                control1: CGPoint(x: w * 0.38, y: cy - 2),
+                control2: CGPoint(x: w * 0.72, y: cy + 4)
+            )
+            let tip = CGPoint(x: w - 5, y: cy + 2)
+            head.move(to: CGPoint(x: tip.x - 8, y: tip.y + 7))
+            head.addLine(to: tip)
+            head.addLine(to: CGPoint(x: tip.x - 8, y: tip.y - 7))
+
+        case .sideCurveDown:
+            // Emerges horizontally from right-upper side (left edge of pill) and curves gracefully DOWN toward the list
+            let startY = h - 22
+            shaft.move(to: CGPoint(x: w - 2, y: startY))
+            shaft.addCurve(
+                to: CGPoint(x: w * 0.42, y: startY + 2),
+                control1: CGPoint(x: w * 0.72, y: startY + 8),
+                control2: CGPoint(x: w * 0.54, y: startY + 10)
+            )
+            shaft.addCurve(
+                to: CGPoint(x: 16, y: 7),
+                control1: CGPoint(x: 22, y: startY - 6),
+                control2: CGPoint(x: 14, y: h * 0.36)
+            )
+            let tip = CGPoint(x: 16, y: 6)
+            head.move(to: CGPoint(x: tip.x - 7, y: tip.y + 8))
+            head.addLine(to: tip)
+            head.addLine(to: CGPoint(x: tip.x + 7, y: tip.y + 7))
+
+        case .pointUp:
+            let cx = w * 0.5
+            shaft.move(to: CGPoint(x: cx - 2, y: 2))
+            shaft.addCurve(
+                to: CGPoint(x: cx + 9, y: h * 0.44),
+                control1: CGPoint(x: cx - 9, y: h * 0.28),
+                control2: CGPoint(x: cx + 11, y: h * 0.24)
+            )
+            shaft.addCurve(
+                to: CGPoint(x: cx - 5, y: h * 0.48),
+                control1: CGPoint(x: cx + 7, y: h * 0.62),
+                control2: CGPoint(x: cx - 9, y: h * 0.60)
+            )
+            shaft.addCurve(
+                to: CGPoint(x: cx - 1, y: h - 6),
+                control1: CGPoint(x: cx - 3, y: h * 0.34),
+                control2: CGPoint(x: cx + 2, y: h * 0.72)
+            )
+            let tip = CGPoint(x: cx - 1, y: h - 4)
+            head.move(to: CGPoint(x: tip.x - 7, y: tip.y - 8))
+            head.addLine(to: tip)
+            head.addLine(to: CGPoint(x: tip.x + 7, y: tip.y - 7))
+        }
+
+        shaftLayer.path = shaft
         headLayer.path = head
     }
 }
@@ -151,7 +407,7 @@ public enum OnboardingPermissionStep: Equatable, Sendable {
     }
 }
 
-/// Interactive translucent pill that initiates a native file drag (`NSDraggingSource`)
+/// Interactive Liquid Glass / translucent pill that initiates a native file drag (`NSDraggingSource`)
 /// when dragged from the app icon or pill body.
 @MainActor
 private final class DragPermissionPillView: NSView, NSDraggingSource {
@@ -162,7 +418,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
 
     private let glassSurface = LiquidGlassSurfaceView(
         cornerRadius: 22,
-        tintColor: NSColor(white: 0.22, alpha: 0.48),
+        tintColor: NSColor(white: 0.10, alpha: 0.64),
         style: .regular,
         flipped: false
     )
@@ -197,7 +453,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
 
     init(targetURL: URL) {
         self.targetURL = targetURL
-        self.appIconImage = renderCascadeDropAppIcon(size: 44)
+        self.appIconImage = resolvedCascadeDropAppIcon(for: targetURL, size: 44)
         super.init(frame: .zero)
         setupView()
     }
@@ -294,7 +550,8 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        if closeButton.frame.contains(local) {
+        let inContent = glassSurface.contentContainer.convert(local, from: self)
+        if closeButton.frame.contains(inContent) || (!relaunchButton.isHidden && relaunchButton.frame.contains(inContent)) {
             return
         }
         mouseDownEvent = event
@@ -316,7 +573,7 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         let fileURL = targetURL.standardizedFileURL
         let item = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
         let dragSize = NSSize(width: 48, height: 48)
-        let dragImg = renderCascadeDropAppIcon(size: 48)
+        let dragImg = resolvedCascadeDropAppIcon(for: targetURL, size: 48)
         let dragFrame = NSRect(
             x: current.x - dragSize.width * 0.5,
             y: current.y - dragSize.height * 0.5,
@@ -421,8 +678,9 @@ private final class OnboardingRootView: NSView {
     }
 }
 
-/// Minimal floating drag-to-grant Accessibility prompt modeled after a clean floating pill
-/// + upward curly arrow anchored over the bottom of macOS System Settings.
+/// Minimal floating drag-to-grant Accessibility & Full Disk Access prompt.
+/// Automatically positions itself beside or above System Settings so the pill and arrow
+/// never overlap list rows or +/- buttons.
 /// Timers run ONLY while this panel is on screen (0.0% idle CPU once dismissed).
 @MainActor
 public final class OnboardingWindowController: NSWindowController {
@@ -444,17 +702,12 @@ public final class OnboardingWindowController: NSWindowController {
     private var isTwoStepFlow = false
     private var isTransitioningStep = false
 
-    private static let panelWidth: CGFloat = 408
-    private static let pillHeight: CGFloat = 64
-    private static let arrowHeight: CGFloat = 42
-    private static let totalHeight: CGFloat = 122
-
     public init(targetURL: URL = AccessibilityTargetResolver.targetURL()) {
         self.targetURL = targetURL
         self.pillView = DragPermissionPillView(targetURL: targetURL)
 
         let panel = OnboardingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.totalHeight),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 120),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -478,12 +731,10 @@ public final class OnboardingWindowController: NSWindowController {
     }
 
     private func setupUI(in panel: NSPanel) {
-        rootView.frame = NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.totalHeight)
         rootView.wantsLayer = true
         rootView.pillView = pillView
         panel.contentView = rootView
 
-        pillView.frame = NSRect(x: 12, y: 10, width: Self.panelWidth - 24, height: Self.pillHeight)
         pillView.onCloseClicked = { [weak self] in
             self?.closeOnboarding()
         }
@@ -494,9 +745,6 @@ public final class OnboardingWindowController: NSWindowController {
             AppBundleBuilder.relaunchCurrentAppBundle()
         }
         rootView.addSubview(pillView)
-
-        // Position curly arrow rising cleanly above the left icon of the pill
-        arrowView.frame = NSRect(x: 24, y: 10 + Self.pillHeight, width: 42, height: Self.arrowHeight)
         rootView.addSubview(arrowView)
     }
 
@@ -537,7 +785,7 @@ public final class OnboardingWindowController: NSWindowController {
             window?.animator().alphaValue = 1.0
         }
 
-        // Re-align once System Settings finishes opening
+        // Re-align once System Settings finishes opening/resizing
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
             self?.positionNearSystemSettingsOrCenter()
         }
@@ -553,7 +801,7 @@ public final class OnboardingWindowController: NSWindowController {
         onClose?()
     }
 
-    // MARK: - Positioning over System Settings
+    // MARK: - Adaptive Non-Overlapping Placement
 
     private func openSettings(for step: OnboardingPermissionStep) {
         if step == .accessibility {
@@ -566,21 +814,26 @@ public final class OnboardingWindowController: NSWindowController {
 
     private func positionNearSystemSettingsOrCenter() {
         guard let window else { return }
-        if let settingsRect = findSystemSettingsWindowCocoaRect() {
-            // Place the pill cleanly BELOW the System Settings right pane so neither the pill
-            // nor the arrow overlaps the Settings list rows or bottom +/- controls.
-            // Only the tip of the upward arrow reaches gently toward the bottom edge of the list.
-            let x = floor(settingsRect.minX + settingsRect.width * 0.67 - Self.panelWidth * 0.5)
-            let y = floor(settingsRect.minY - (Self.pillHeight + 14))
-            let clamped = clampToMainScreen(origin: CGPoint(x: x, y: y))
-            window.setFrameOrigin(clamped)
-            return
-        }
+        let settingsRect = findSystemSettingsWindowCocoaRect()
+        let screen: NSScreen = {
+            if let rect = settingsRect {
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                if let matched = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
+                    return matched
+                }
+            }
+            return NSScreen.main ?? NSScreen.screens[0]
+        }()
 
-        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let x = floor(visible.midX - Self.panelWidth * 0.5)
-        let y = floor(visible.minY + visible.height * 0.14)
-        window.setFrameOrigin(CGPoint(x: x, y: y))
+        let placement = OnboardingPositioner.placement(
+            settingsRect: settingsRect,
+            visibleFrame: screen.visibleFrame
+        )
+        window.setFrame(placement.windowFrame, display: true)
+        rootView.frame = NSRect(origin: .zero, size: placement.windowFrame.size)
+        pillView.frame = placement.pillFrameInWindow
+        arrowView.mode = placement.arrowMode
+        arrowView.frame = placement.arrowFrameInWindow
     }
 
     private func findSystemSettingsWindowCocoaRect() -> CGRect? {
@@ -609,13 +862,6 @@ public final class OnboardingWindowController: NSWindowController {
         return nil
     }
 
-    private func clampToMainScreen(origin: CGPoint) -> CGPoint {
-        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let x = min(max(origin.x, visible.minX + 12), visible.maxX - Self.panelWidth - 12)
-        let y = min(max(origin.y, visible.minY + 12), visible.maxY - Self.totalHeight - 12)
-        return CGPoint(x: x, y: y)
-    }
-
     // MARK: - Watcher & Escape Monitor (Active ONLY While Visible)
 
     private func startPermissionWatcher() {
@@ -634,8 +880,6 @@ public final class OnboardingWindowController: NSWindowController {
 
     private func handleDragEnded() {
         checkPermission()
-        // On Full Disk Access, macOS prompts "Quit & Reopen".
-        // Always prompt the user to click Quit & Reopen (Welcome tutorial appears AFTER relaunch).
         if currentStep == .fullDiskAccess {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self, self.currentStep == .fullDiskAccess else { return }
@@ -676,8 +920,6 @@ public final class OnboardingWindowController: NSWindowController {
 
         case .fullDiskAccess:
             guard FinderAXInspector.hasFullDiskAccess else { return }
-            // Keep pendingWelcomeAfterSetup = true and wait for the user to press
-            // macOS's "Quit & Reopen" (or the fallback Relaunch button) before showing the tutorial.
             isTransitioningStep = true
             stopPermissionWatcher()
             OnboardingState.markPendingWelcomeAfterSetup()
