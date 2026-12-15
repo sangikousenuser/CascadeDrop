@@ -333,4 +333,45 @@ final class CascadeDropTests: XCTestCase {
 
         panel.resetAndOrderOut()
     }
+
+    // MARK: - ReleaseUpdater (SemVer & GitHub Release Parsing)
+
+    func testSemVerComparisonHandlesPrefixAndMultiDigitVersions() throws {
+        let v120 = try XCTUnwrap(SemVer("1.2.0"))
+        let v121 = try XCTUnwrap(SemVer("v1.2.1"))
+        let v1100 = try XCTUnwrap(SemVer("v1.10.0"))
+        let v20 = try XCTUnwrap(SemVer("2.0"))
+
+        XCTAssertTrue(v120 < v121)
+        XCTAssertTrue(v121 < v1100)
+        XCTAssertTrue(v1100 < v20)
+        XCTAssertEqual(SemVer("v1.2"), SemVer("1.2.0"))
+        XCTAssertNil(SemVer("not-a-version"))
+    }
+
+    func testGitHubReleaseParsingFindsDMGAssetAndComparesVersion() throws {
+        let json = """
+        {
+          "tag_name": "v1.3.0",
+          "html_url": "https://github.com/sangikousenuser/CascadeDrop/releases/tag/v1.3.0",
+          "body": "Release notes",
+          "assets": [
+            {
+              "name": "CascadeDrop-1.3.0.dmg.sha256",
+              "browser_download_url": "https://github.com/sangikousenuser/CascadeDrop/releases/download/v1.3.0/CascadeDrop-1.3.0.dmg.sha256"
+            },
+            {
+              "name": "CascadeDrop-1.3.0.dmg",
+              "browser_download_url": "https://github.com/sangikousenuser/CascadeDrop/releases/download/v1.3.0/CascadeDrop-1.3.0.dmg"
+            }
+          ]
+        }
+        """
+        let release = try ReleaseUpdater.parseReleaseJSON(Data(json.utf8))
+        XCTAssertEqual(release.tagName, "v1.3.0")
+        XCTAssertEqual(release.dmgAsset?.name, "CascadeDrop-1.3.0.dmg")
+        XCTAssertTrue(ReleaseUpdater.isNewerRelease(release, than: "1.2.1"))
+        XCTAssertFalse(ReleaseUpdater.isNewerRelease(release, than: "1.3.0"))
+        XCTAssertFalse(ReleaseUpdater.isNewerRelease(release, than: "2.0.0"))
+    }
 }

@@ -1,8 +1,15 @@
 # CascadeDrop
 
-An ultra-lightweight native macOS menu bar utility that lets you drag files from the Desktop or Finder straight into deeply nested subfolders via floating translucent cascade menus — without opening a single new Finder window.
+An ultra-lightweight native macOS menu bar utility that lets you drag files from the Desktop or Finder straight into deeply nested subfolders via floating Liquid Glass cascade menus — without opening a single new Finder window.
 
 Built with **Pure AppKit + Core Animation**, **zero external dependencies**, and an **event-driven 0.0% idle CPU** architecture.
+
+![CascadeDrop Demo](docs/media/demo.gif)
+
+<p align="center">
+  <img src="docs/media/cascade-preview.png" width="49%" alt="CascadeDrop Liquid Glass Cascade" />
+  <img src="docs/media/cascade-drop.png" width="49%" alt="CascadeDrop Drop Confirmation" />
+</p>
 
 ## Features
 
@@ -10,6 +17,7 @@ Built with **Pure AppKit + Core Animation**, **zero external dependencies**, and
 - **Pure AppKit + Core Animation (No SwiftUI)**: All panels, rows, drop slots, and 120Hz ProMotion spring animations are built with `NSPanel`, `NSGlassEffectView` / `NSVisualEffectView`, `NSView`, `CALayer`, and `CASpringAnimation`.
 - **Native Liquid Glass (macOS 26+)**: Automatically uses `NSGlassEffectView` on macOS 26+ while seamlessly falling back to dark glassmorphism (`NSVisualEffectView`) on macOS 14–15.
 - **Multi-Language Localization**: Automatically follows macOS system language across 8 languages (`English`, `日本語`, `简体中文`, `繁體中文`, `한국어`, `Deutsch`, `Français`, `Español`).
+- **Built-in Auto-Updater**: Checks GitHub Releases on launch (throttled to every 12h, zero polling timers) or from the menu bar, downloads the latest `.dmg`, swaps `CascadeDrop.app` cleanly, and relaunches automatically.
 - **0.0% Idle CPU**: Completely event-driven via `.leftMouseDragged` + `NSPasteboard(name: .drag).changeCount` with `~100ms` settle debouncing before querying `AXUIElementCopyElementAtPosition`. Zero background polling when idle.
 - **Pooled Panels & Cached Icons**: Reuses up to 6 `CascadePanel` instances and caches `16×16pt` row icons by `UTType`.
 - **Smart Positioning & Safe Triangle**: Auto-expands left or right based on screen space, aligns child panels to the parent row, and protects diagonal cursor movement between parent and child panels.

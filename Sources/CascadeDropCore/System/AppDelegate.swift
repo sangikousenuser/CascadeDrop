@@ -7,9 +7,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private let toggleItem = NSMenuItem(title: L10n.string("menu.enable"), action: #selector(toggleMonitoring), keyEquivalent: "")
     private let accessibilityItem = NSMenuItem(title: "", action: #selector(openAccessibilityOnboarding), keyEquivalent: "")
     private let fullDiskAccessItem = NSMenuItem(title: "", action: #selector(openFullDiskAccessOnboarding), keyEquivalent: "")
+    private let updateItem = NSMenuItem(title: L10n.string("menu.checkUpdates"), action: #selector(checkForUpdates), keyEquivalent: "")
 
     private lazy var coordinator = CascadeCoordinator()
     private lazy var dragMonitor = DragMonitor(coordinator: coordinator)
+    private let releaseUpdater = ReleaseUpdater()
     private var isMonitoringDesired = true
     private var onboardingController: OnboardingWindowController?
     private var welcomeController: WelcomeTutorialWindowController?
@@ -27,10 +29,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         NSApp.setActivationPolicy(.accessory)
 
         setupStatusBar()
+        releaseUpdater.onAvailableReleaseChanged = { [weak self] _ in
+            self?.updateMenuItems()
+        }
         if FinderAXInspector.hasAllRecommendedPermissions {
             dragMonitor.start()
             if OnboardingState.consumePendingWelcomeAfterSetup() {
                 showWelcomeTutorial()
+            } else {
+                releaseUpdater.checkOnLaunchIfDue()
             }
         } else {
             showOnboardingWindow(startingAt: nil)
@@ -72,6 +79,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         tutorialItem.target = self
         menu.addItem(tutorialItem)
 
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         #if DEBUG
         menu.addItem(.separator())
         let sandboxItem = NSMenuItem(
@@ -112,6 +122,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         } else {
             fullDiskAccessItem.title = L10n.string("menu.fullDiskAccess.denied")
             fullDiskAccessItem.isEnabled = true
+        }
+
+        if let release = releaseUpdater.availableRelease {
+            updateItem.title = L10n.format("menu.updateAvailable", release.tagName)
+        } else {
+            updateItem.title = L10n.string("menu.checkUpdates")
         }
     }
 
@@ -175,6 +191,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // MARK: - Actions
+
+    @objc private func checkForUpdates() {
+        releaseUpdater.promptAvailableUpdateIfPresent()
+    }
 
     @objc private func toggleMonitoring() {
         isMonitoringDesired.toggle()
