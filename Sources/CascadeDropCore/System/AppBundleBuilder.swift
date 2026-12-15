@@ -61,21 +61,12 @@ public enum AppBundleBuilder {
     }
 
     public static func preferredAppBundleDestination(fromExecutable execURL: URL) -> URL {
-        let pathComponents = execURL.standardizedFileURL.pathComponents
-        if let buildIdx = pathComponents.firstIndex(of: ".build"), buildIdx > 1 {
-            let workspaceComponents = Array(pathComponents[0..<buildIdx])
-            let workspaceURL = NSString.path(withComponents: workspaceComponents)
-            let buildDir = URL(fileURLWithPath: workspaceURL, isDirectory: true)
-                .appendingPathComponent("build", isDirectory: true)
-            try? FileManager.default.createDirectory(at: buildDir, withIntermediateDirectories: true)
-            return buildDir.appendingPathComponent("CascadeDrop.app", isDirectory: true)
-        }
-
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let folder = appSupport.appendingPathComponent("CascadeDrop", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent("CascadeDrop.app", isDirectory: true)
+        // Always place outside TCC-protected folders (Desktop/Documents/Downloads)
+        // so dragging the app into System Settings never triggers a folder-access prompt.
+        let userApps = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications", isDirectory: true)
+        try? FileManager.default.createDirectory(at: userApps, withIntermediateDirectories: true)
+        return userApps.appendingPathComponent("CascadeDrop.app", isDirectory: true)
     }
 
     private static let infoPlistXML = """
