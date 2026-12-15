@@ -388,8 +388,18 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         needsLayout = true
     }
 
-    func showQuitAndReopenHint() {
-        label.stringValue = "ONにして「Quit & Reopen」を押してください"
+    func showQuitAndReopenHint(granted: Bool = false) {
+        if granted {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .semibold)
+            let img = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Granted")?
+                .withSymbolConfiguration(cfg)
+            img?.isTemplate = true
+            iconView.image = img
+            iconView.contentTintColor = NSColor.systemGreen
+            label.stringValue = "「Quit & Reopen」を押してください"
+        } else {
+            label.stringValue = "ONにして「Quit & Reopen」を押してください"
+        }
         relaunchButton.isHidden = false
         needsLayout = true
     }
@@ -644,12 +654,14 @@ public final class OnboardingWindowController: NSWindowController {
 
     private func handleDragEnded() {
         checkPermission()
-        // When Full Disk Access is added/enabled, macOS prompts "Quit & Reopen".
-        // Guide the user clearly to press Quit & Reopen (and offer a fallback Relaunch button).
-        if currentStep == .fullDiskAccess && !FinderAXInspector.hasFullDiskAccess {
+        // On Full Disk Access, macOS prompts "Quit & Reopen".
+        // Always prompt the user to click Quit & Reopen (Welcome tutorial appears AFTER relaunch).
+        if currentStep == .fullDiskAccess {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                guard let self, self.currentStep == .fullDiskAccess, !FinderAXInspector.hasFullDiskAccess else { return }
-                self.pillView.showQuitAndReopenHint()
+                guard let self, self.currentStep == .fullDiskAccess else { return }
+                let granted = FinderAXInspector.hasFullDiskAccess
+                self.arrowView.isHidden = granted
+                self.pillView.showQuitAndReopenHint(granted: granted)
             }
         }
     }
@@ -684,8 +696,14 @@ public final class OnboardingWindowController: NSWindowController {
 
         case .fullDiskAccess:
             guard FinderAXInspector.hasFullDiskAccess else { return }
+            // Keep pendingWelcomeAfterSetup = true and wait for the user to press
+            // macOS's "Quit & Reopen" (or the fallback Relaunch button) before showing the tutorial.
+            isTransitioningStep = true
+            stopPermissionWatcher()
+            OnboardingState.markPendingWelcomeAfterSetup()
+            arrowView.isHidden = true
+            pillView.showQuitAndReopenHint(granted: true)
             onPermissionGranted?()
-            completeOnboardingWithMessage("All permissions granted!")
         }
     }
 
