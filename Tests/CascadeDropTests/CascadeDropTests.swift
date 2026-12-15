@@ -234,4 +234,15 @@ final class CascadeDropTests: XCTestCase {
         XCTAssertTrue(OnboardingPermissionStep.accessibility.promptText(showStepNumbers: true).hasPrefix("1/2"))
         XCTAssertTrue(OnboardingPermissionStep.fullDiskAccess.promptText(showStepNumbers: true).hasPrefix("2/2"))
     }
+
+    func testOnboardingStatePendingWelcomeConsumesOnce() throws {
+        let suiteName = "CascadeDropTest-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertFalse(OnboardingState.consumePendingWelcomeAfterSetup(defaults: defaults))
+        OnboardingState.markPendingWelcomeAfterSetup(defaults: defaults)
+        XCTAssertTrue(OnboardingState.consumePendingWelcomeAfterSetup(defaults: defaults))
+        XCTAssertFalse(OnboardingState.consumePendingWelcomeAfterSetup(defaults: defaults))
+    }
 }

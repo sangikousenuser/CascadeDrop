@@ -20,18 +20,29 @@ Built with **Pure AppKit + Core Animation**, **zero external dependencies**, and
 - macOS 14.0 (Sonoma) or later
 - Swift 5.9+ / Xcode Command Line Tools
 
-## Quick Start
+## Download (DMG)
 
-### Build & Run as `.app` Bundle (Recommended)
+Download the latest Universal macOS `.dmg` (Apple Silicon + Intel) from [GitHub Releases](https://github.com/sangikousenuser/CascadeDrop/releases):
+
+1. Open `CascadeDrop-*.dmg` and drag **CascadeDrop.app** to **Applications**.
+2. Because this open-source build is ad-hoc signed (not Apple notarized), if macOS Gatekeeper warns on first launch, run:
+   ```bash
+   xattr -cr /Applications/CascadeDrop.app
+   ```
+3. Launch **CascadeDrop** from Applications.
+
+## Quick Start (Build from Source)
+
+### Build & Run as `.app` Bundle
 
 ```bash
-./scripts/build-app.sh --run
+./scripts/build-app.sh --release --install --run
 ```
 
-For a Release build (excludes the `#if DEBUG` Sandbox):
+### Build a Distributable `.dmg` Locally
 
 ```bash
-./scripts/build-app.sh --release --run
+./scripts/build-dmg.sh --universal --version 1.0.0
 ```
 
 ### Run via SwiftPM (Debug)

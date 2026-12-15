@@ -246,9 +246,10 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         iconView.layer?.shadowOffset = CGSize(width: 0, height: -1)
         addSubview(iconView)
 
-        label.font = NSFont.systemFont(ofSize: 13.5, weight: .medium)
+        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         label.textColor = NSColor(white: 1.0, alpha: 0.94)
-        label.lineBreakMode = .byTruncatingTail
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 2
         label.isEditable = false
         label.isBezeled = false
         label.drawsBackground = false
@@ -303,7 +304,9 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
             rightEdge -= (btnW + 8)
         }
         let labelW = max(0, rightEdge - labelX)
-        label.frame = NSRect(x: labelX, y: floor((h - 18) * 0.5), width: labelW, height: 18)
+        let labelSize = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: labelW, height: 42)) ?? NSSize(width: labelW, height: 18)
+        let labelH = min(38, max(18, ceil(labelSize.height)))
+        label.frame = NSRect(x: labelX, y: floor((h - labelH) * 0.5), width: labelW, height: labelH)
     }
 
     override func resetCursorRects() {
@@ -385,8 +388,8 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         needsLayout = true
     }
 
-    func showRelaunchHintForFullDiskAccess() {
-        label.stringValue = "追加後、再起動して反映"
+    func showQuitAndReopenHint() {
+        label.stringValue = "ONにして「Quit & Reopen」を押してください"
         relaunchButton.isHidden = false
         needsLayout = true
     }
@@ -436,6 +439,7 @@ private final class OnboardingRootView: NSView {
 @MainActor
 public final class OnboardingWindowController: NSWindowController {
     public var onPermissionGranted: (() -> Void)?
+    public var onAllPermissionsCompleted: (() -> Void)?
     public var onClose: (() -> Void)?
     #if DEBUG
     public var onOpenSandbox: (() -> Void)?
@@ -452,10 +456,10 @@ public final class OnboardingWindowController: NSWindowController {
     private var isTwoStepFlow = false
     private var isTransitioningStep = false
 
-    private static let panelWidth: CGFloat = 372
-    private static let pillHeight: CGFloat = 64
+    private static let panelWidth: CGFloat = 408
+    private static let pillHeight: CGFloat = 68
     private static let arrowHeight: CGFloat = 54
-    private static let totalHeight: CGFloat = 140
+    private static let totalHeight: CGFloat = 144
 
     public init(targetURL: URL = AccessibilityTargetResolver.targetURL()) {
         self.targetURL = targetURL
@@ -530,6 +534,7 @@ public final class OnboardingWindowController: NSWindowController {
 
         isTransitioningStep = false
         currentStep = startStep
+        OnboardingState.markPendingWelcomeAfterSetup()
         arrowView.isHidden = false
         pillView.configureForStep(startStep, showStepNumbers: isTwoStepFlow)
 
@@ -639,11 +644,12 @@ public final class OnboardingWindowController: NSWindowController {
 
     private func handleDragEnded() {
         checkPermission()
-        // macOS often requires relaunching the app for Full Disk Access to apply to the process
-        if currentStep == .fullDiskAccess && !FinderAXInspector.hasFullDiskAccess && AppBundleBuilder.isRunningAsAppBundle {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        // When Full Disk Access is added/enabled, macOS prompts "Quit & Reopen".
+        // Guide the user clearly to press Quit & Reopen (and offer a fallback Relaunch button).
+        if currentStep == .fullDiskAccess && !FinderAXInspector.hasFullDiskAccess {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self, self.currentStep == .fullDiskAccess, !FinderAXInspector.hasFullDiskAccess else { return }
-                self.pillView.showRelaunchHintForFullDiskAccess()
+                self.pillView.showQuitAndReopenHint()
             }
         }
     }
@@ -686,17 +692,20 @@ public final class OnboardingWindowController: NSWindowController {
     private func completeOnboardingWithMessage(_ message: String) {
         isTransitioningStep = true
         stopPermissionWatcher()
+        OnboardingState.clearPendingWelcome()
         arrowView.isHidden = true
         pillView.showGrantedState(message: message)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
             guard let self, let win = self.window else { return }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.22
                 win.animator().alphaValue = 0
             }, completionHandler: {
                 Task { @MainActor in
+                    let completionCallback = self.onAllPermissionsCompleted
                     self.closeOnboarding()
+                    completionCallback?()
                 }
             })
         }

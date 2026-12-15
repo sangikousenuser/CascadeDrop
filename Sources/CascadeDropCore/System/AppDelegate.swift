@@ -12,6 +12,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private lazy var dragMonitor = DragMonitor(coordinator: coordinator)
     private var isMonitoringDesired = true
     private var onboardingController: OnboardingWindowController?
+    private var welcomeController: WelcomeTutorialWindowController?
 
     #if DEBUG
     private var sandboxController: SandboxWindowController?
@@ -28,6 +29,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         setupStatusBar()
         if FinderAXInspector.hasAllRecommendedPermissions {
             dragMonitor.start()
+            if OnboardingState.consumePendingWelcomeAfterSetup() {
+                showWelcomeTutorial()
+            }
         } else {
             showOnboardingWindow(startingAt: nil)
         }
@@ -63,6 +67,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
         fullDiskAccessItem.target = self
         menu.addItem(fullDiskAccessItem)
+
+        let tutorialItem = NSMenuItem(title: "使い方を見る", action: #selector(openWelcomeTutorial), keyEquivalent: "")
+        tutorialItem.target = self
+        menu.addItem(tutorialItem)
 
         #if DEBUG
         menu.addItem(.separator())
@@ -127,6 +135,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             controller.onPermissionGranted = { [weak self] in
                 self?.updateMenuItems()
             }
+            controller.onAllPermissionsCompleted = { [weak self] in
+                self?.showWelcomeTutorial()
+            }
             controller.onClose = { [weak self] in
                 guard let self else { return }
                 self.onboardingController = nil
@@ -144,6 +155,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
 
         onboardingController?.showOnboarding(startingAt: step)
+    }
+
+    // MARK: - Welcome Tutorial
+
+    @objc private func openWelcomeTutorial() {
+        showWelcomeTutorial()
+    }
+
+    private func showWelcomeTutorial() {
+        if welcomeController == nil {
+            let controller = WelcomeTutorialWindowController()
+            controller.onClose = { [weak self] in
+                self?.welcomeController = nil
+            }
+            welcomeController = controller
+        }
+        welcomeController?.showWelcome()
     }
 
     // MARK: - Actions

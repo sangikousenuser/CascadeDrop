@@ -1,0 +1,93 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      publish_release:
+        description: 'Publish GitHub Release with DMG attached'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: meta
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            PUBLISH="true"
+          else
+            TAG="${{ inputs.tag }}"
+            PUBLISH="${{ inputs.publish_release }}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "Building release tag=${TAG} version=${VERSION} publish=${PUBLISH}"
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build Universal Release App and DMG
+        run: |
+          chmod +x scripts/build-app.sh scripts/build-dmg.sh
+          ./scripts/build-dmg.sh --universal --version "${{ steps.meta.outputs.version }}" --output-dir dist
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CascadeDrop-${{ steps.meta.outputs.version }}-dmg
+          path: |
+            dist/CascadeDrop-${{ steps.meta.outputs.version }}.dmg
+            dist/CascadeDrop-${{ steps.meta.outputs.version }}.dmg.sha256
+
+      - name: Create or update GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          DMG="dist/CascadeDrop-${VERSION}.dmg"
+          SHA="dist/CascadeDrop-${VERSION}.dmg.sha256"
+
+          NOTES=$(cat <<'EOF'
+          ## CascadeDrop
+
+          Ultra-lightweight Pure AppKit macOS menu bar app for drag-and-drop cascading folder navigation (Universal Binary: Apple Silicon + Intel, macOS 14+).
+
+          ### Installation
+          1. Download `CascadeDrop-*.dmg` and open it.
+          2. Drag **CascadeDrop.app** into **Applications**.
+          3. Since this open-source release is ad-hoc signed (not notarized), run once if macOS Gatekeeper blocks launch:
+             ```bash
+             xattr -cr /Applications/CascadeDrop.app
+             ```
+          4. Launch **CascadeDrop** from Applications and drag the floating pill icon into **Accessibility** and **Full Disk Access** in System Settings.
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$SHA" --clobber
+          else
+            gh release create "$TAG" "$DMG" "$SHA" \
+              --title "CascadeDrop ${TAG}" \
+              --notes "$NOTES"
+          fi
