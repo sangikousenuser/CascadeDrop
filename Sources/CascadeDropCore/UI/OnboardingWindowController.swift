@@ -162,12 +162,14 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
     let targetURL: URL
     var onCloseClicked: (() -> Void)?
     var onDragEnded: (() -> Void)?
+    var onRelaunchClicked: (() -> Void)?
 
     private let visualEffect = NSVisualEffectView()
     private let tintLayer = CALayer()
     private let borderLayer = CALayer()
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "Drag this icon into the list above")
+    private let relaunchButton = NSButton(title: "再起動", target: nil, action: nil)
     private let closeButton = NSButton()
     private let appIconImage: NSImage
 
@@ -186,6 +188,9 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         guard bounds.contains(local) else { return nil }
         if !closeButton.isHidden, closeButton.frame.contains(local) {
             return closeButton
+        }
+        if !relaunchButton.isHidden, relaunchButton.frame.contains(local) {
+            return relaunchButton
         }
         return self
     }
@@ -249,6 +254,14 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         label.drawsBackground = false
         addSubview(label)
 
+        relaunchButton.bezelStyle = .inline
+        relaunchButton.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        relaunchButton.contentTintColor = .white
+        relaunchButton.isHidden = true
+        relaunchButton.target = self
+        relaunchButton.action = #selector(handleRelaunch)
+        addSubview(relaunchButton)
+
         let closeCfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
         let closeImg = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
             .withSymbolConfiguration(closeCfg)
@@ -277,7 +290,19 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         closeButton.frame = NSRect(x: w - 26, y: h - 24, width: 16, height: 16)
 
         let labelX: CGFloat = 66
-        let labelW = max(0, (w - 30) - labelX)
+        var rightEdge = w - 30
+        if !relaunchButton.isHidden {
+            let btnW: CGFloat = 64
+            let btnH: CGFloat = 24
+            relaunchButton.frame = NSRect(
+                x: rightEdge - btnW,
+                y: floor((h - btnH) * 0.5),
+                width: btnW,
+                height: btnH
+            )
+            rightEdge -= (btnW + 8)
+        }
+        let labelW = max(0, rightEdge - labelX)
         label.frame = NSRect(x: labelX, y: floor((h - 18) * 0.5), width: labelW, height: 18)
     }
 
@@ -355,7 +380,15 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         iconView.image = appIconImage
         iconView.contentTintColor = nil
         label.stringValue = step.promptText(showStepNumbers: showStepNumbers)
+        relaunchButton.isHidden = true
         closeButton.isHidden = false
+        needsLayout = true
+    }
+
+    func showRelaunchHintForFullDiskAccess() {
+        label.stringValue = "追加後、再起動して反映"
+        relaunchButton.isHidden = false
+        needsLayout = true
     }
 
     func showGrantedState(message: String) {
@@ -366,11 +399,17 @@ private final class DragPermissionPillView: NSView, NSDraggingSource {
         iconView.image = img
         iconView.contentTintColor = NSColor.systemGreen
         label.stringValue = message
+        relaunchButton.isHidden = true
         closeButton.isHidden = true
+        needsLayout = true
     }
 
     @objc private func handleClose() {
         onCloseClicked?()
+    }
+
+    @objc private func handleRelaunch() {
+        onRelaunchClicked?()
     }
 }
 
@@ -457,7 +496,10 @@ public final class OnboardingWindowController: NSWindowController {
             self?.closeOnboarding()
         }
         pillView.onDragEnded = { [weak self] in
-            self?.checkPermission()
+            self?.handleDragEnded()
+        }
+        pillView.onRelaunchClicked = {
+            AppBundleBuilder.relaunchCurrentAppBundle()
         }
         rootView.addSubview(pillView)
 
@@ -593,6 +635,17 @@ public final class OnboardingWindowController: NSWindowController {
     private func stopPermissionWatcher() {
         permissionCheckTimer?.invalidate()
         permissionCheckTimer = nil
+    }
+
+    private func handleDragEnded() {
+        checkPermission()
+        // macOS often requires relaunching the app for Full Disk Access to apply to the process
+        if currentStep == .fullDiskAccess && !FinderAXInspector.hasFullDiskAccess && AppBundleBuilder.isRunningAsAppBundle {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, self.currentStep == .fullDiskAccess, !FinderAXInspector.hasFullDiskAccess else { return }
+                self.pillView.showRelaunchHintForFullDiskAccess()
+            }
+        }
     }
 
     private func checkPermission() {

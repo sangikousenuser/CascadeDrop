@@ -18,22 +18,20 @@ public final class FinderAXInspector {
         AXIsProcessTrusted()
     }
 
-    /// Checks Full Disk Access silently without probing user folders (Desktop/Documents/Downloads),
-    /// so no folder-specific TCC prompt is ever triggered.
+    /// Checks Full Disk Access silently by attempting `opendir` on user-owned FDA-protected
+    /// directories (never probing Desktop/Documents/Downloads, so no folder dialog appears).
     public static var hasFullDiskAccess: Bool {
-        let probePaths = [
-            "/Library/Application Support/com.apple.TCC/TCC.db",
-            NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db",
-            NSHomeDirectory() + "/Library/Safari/Bookmarks.plist"
+        let home = NSHomeDirectory()
+        let probeDirs = [
+            home + "/Library/Safari",
+            home + "/Library/Messages",
+            home + "/Library/Mail",
+            "/Library/Application Support/com.apple.TCC"
         ]
-        for path in probePaths {
-            let fd = Darwin.open(path, O_RDONLY)
-            if fd >= 0 {
-                Darwin.close(fd)
+        for dirPath in probeDirs {
+            if let dir = Darwin.opendir(dirPath) {
+                Darwin.closedir(dir)
                 return true
-            }
-            if errno == EPERM || errno == EACCES {
-                return false
             }
         }
         return false
