@@ -46,11 +46,14 @@ jobs:
         run: swift test
 
       - name: Import signing certificate (optional, keeps macOS TCC permissions across updates)
-        if: ${{ secrets.MACOS_CERT_P12 != '' && secrets.MACOS_CERT_PASSWORD != '' }}
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
+          if [[ -z "$MACOS_CERT_P12" || -z "$MACOS_CERT_PASSWORD" ]]; then
+            echo "No signing certificate secrets configured; using ad-hoc bundle seal."
+            exit 0
+          fi
           KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
           KEYCHAIN_PASS="cascadedrop-ci-temp"
           CERT_PATH="$RUNNER_TEMP/cert.p12"
